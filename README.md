@@ -1,3 +1,19 @@
+# ZapFast – Santi's Edition
+
+> **Español:** Fork personalizado y **no oficial** de [crmne/zapfast](https://github.com/crmne/zapfast) (licencia [MIT](LICENSE), todos los créditos al autor original Carmine Paolino). Los binarios de Windows no tienen firma digital y las actualizaciones automáticas desde el repositorio oficial están desactivadas para no sobrescribir esta edición.
+>
+> **English:** Unofficial custom fork of [crmne/zapfast](https://github.com/crmne/zapfast) ([MIT](LICENSE) license, full credit to the original author Carmine Paolino). Windows binaries are unsigned and upstream auto-updates are disabled so official releases do not overwrite this edition.
+
+- **Descargas / Downloads (Windows x64):** [Último Release (`ZapFast-Santi.msi` y `ZapFast-Santi-win-x64.zip`)](https://github.com/santiiis/zapfast/releases/latest)
+- **Funciones añadidas / Added features:**
+  - **Vista previa de chats / Chat preview:** clic derecho → *Vista previa* (*Preview*) para ver los últimos 20 mensajes con burbujas compactas, avatar, fechas, línea de no leídos, miniaturas de fotos/stickers y video inline con pausa y silencio — sin marcar como leído ni enviar confirmaciones.
+  - **Ocultar en capturas / Hide in screen captures (`Ctrl+Shift+H`):** interruptor en *Ajustes → Privacidad* e indicador lateral; oculta la ventana en capturas, grabaciones y pantallas compartidas, y oculta nombres/mensajes en notificaciones mientras está activo.
+  - **Temas por horario / Scheduled themes:** interruptor en *Ajustes → Apariencia* para cambiar de tema automáticamente a las 06:00 (mañana), 13:00 (tarde) y 19:00 (noche).
+  - **Responder después / Reply later:** clic derecho para marcar/desmarcar chats con icono de reloj y filtro propio (guardado solo en esta PC).
+- **Instalación / Install:** el instalador `.msi` actualiza sobre ZapFast oficial `0.22.1` conservando tu sesión y tus chats (cierra ZapFast antes de instalar). También hay una versión portátil `.zip`.
+
+---
+
 <p align="center">
   <img src="docs/assets/images/logo.svg" alt="ZapFast logo" width="88" height="88">
 </p>
