@@ -1322,9 +1322,8 @@ msgid "An admin must approve your request before you join."
 msgstr ""
 
 #: src/ui/dialogs.rs:1194
-#, fuzzy
 msgid "Open chat"
-msgstr "Vaciar chat"
+msgstr "Abrir chat"
 
 #: src/ui/dialogs.rs:1195
 msgid "Request to join"
@@ -4096,6 +4095,14 @@ msgstr "Reproducido"
 #, fuzzy
 msgid "not sent"
 msgstr "Intro envía"
+
+#: src/ui/chats.rs
+msgid "Preview"
+msgstr "Vista previa"
+
+#: src/ui/dialogs.rs
+msgid "No messages yet"
+msgstr "Aún no hay mensajes"
 
 #~ msgid "Back to the chats"
 #~ msgstr "Volver a los chats"

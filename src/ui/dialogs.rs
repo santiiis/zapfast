@@ -1168,10 +1168,69 @@ pub(crate) const CHAT_PREVIEW_MESSAGES: usize = 20;
 /// One message as the chat preview draws it: plain text only, so a photo,
 /// voice message or sticker is its label and nothing is downloaded or played.
 struct PreviewRow {
+    id: String,
     from_me: bool,
+    sender_id: String,
     sender: Option<String>,
     text: String,
     time: String,
+    timestamp: i64,
+}
+
+/// Whether two consecutive preview rows belong to the same sender run on the
+/// same calendar day.
+fn preview_same_run(previous: &PreviewRow, current: &PreviewRow) -> bool {
+    previous.from_me == current.from_me
+        && (previous.from_me || previous.sender_id == current.sender_id)
+        && crate::util::day_key(previous.timestamp) == crate::util::day_key(current.timestamp)
+}
+
+/// The message id the unread divider sits before in the preview slice: the
+/// `unread`-th incoming non-local message from the end of `messages`, or the
+/// first message in `shown` when every shown message is unread.
+fn preview_unread_before(
+    messages: &[crate::model::Message],
+    shown: &[PreviewRow],
+    unread: u32,
+) -> Option<String> {
+    if unread == 0 || shown.is_empty() {
+        return None;
+    }
+    let target = messages
+        .iter()
+        .rev()
+        .filter(|m| !m.from_me && !crate::model::local_message_id(&m.id))
+        .nth(unread.saturating_sub(1) as usize)
+        .map(|m| m.id.as_str());
+    match target {
+        Some(id) if shown.iter().any(|row| row.id == id) => Some(id.to_owned()),
+        _ => Some(shown[0].id.clone()),
+    }
+}
+
+/// A subtle horizontal rule with a centered unread-messages chip.
+fn preview_unread_line(ui: &mut egui::Ui, palette: &theme::Palette, label: &str) {
+    let available = ui.available_width();
+    let chip_response = ui
+        .vertical_centered(|ui| super::widgets::chip(ui, palette, label))
+        .inner;
+    let y = chip_response.rect.center().y;
+    let left = ui.max_rect().left();
+    let right = left + available;
+    let gap = 8.0;
+    let stroke = Stroke::new(1.0, palette.outline);
+    if chip_response.rect.left() - gap > left {
+        ui.painter().line_segment(
+            [pos2(left, y), pos2(chip_response.rect.left() - gap, y)],
+            stroke,
+        );
+    }
+    if right > chip_response.rect.right() + gap {
+        ui.painter().line_segment(
+            [pos2(chip_response.rect.right() + gap, y), pos2(right, y)],
+            stroke,
+        );
+    }
 }
 
 /// A read-only peek at a chat's latest messages, as a long press does on
@@ -1182,9 +1241,40 @@ fn chat_preview(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
 
     let palette = app.palette;
     let locale = app.locale;
-    let group = app.chat(chat_id).is_some_and(|chat| chat.is_group());
+    let chat = app.chat(chat_id);
+    let group = chat.is_some_and(|c| c.is_group());
+    let unread_count = chat.map_or(0, |c| c.unread);
     let name = app.chat_title_of(chat_id);
-    title(ui, app, &name);
+    let avatar = app.avatars.get(chat_id).and_then(Option::as_ref).cloned();
+
+    ui.horizontal(|ui| {
+        widgets::avatar(ui, &palette, &name, chat_id, 30.0, avatar.as_deref());
+        let name_width = (ui.available_width() - 34.0).max(1.0);
+        widgets::line(
+            ui,
+            &name,
+            theme::semibold(16.0),
+            palette.text,
+            name_width,
+            1,
+        )
+        .show(ui, palette.text);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if theme::icon_button(
+                ui,
+                Icon::X,
+                16.0,
+                palette.secondary,
+                palette.text,
+                &crate::i18n::gettext(locale, "Close"),
+            )
+            .clicked()
+            {
+                app.actions.push(Action::CloseDialog);
+            }
+        });
+    });
+    ui.add_space(4.0);
 
     let conversation = app.conversations.get(chat_id);
     let loading = conversation.is_none_or(|c| c.messages.is_empty() && !c.complete);
@@ -1194,79 +1284,197 @@ fn chat_preview(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
             c.messages[start..]
                 .iter()
                 .map(|message| PreviewRow {
+                    id: message.id.clone(),
                     from_me: message.from_me,
+                    sender_id: message.sender.clone(),
                     sender: (group && !message.from_me).then(|| {
                         app.display_name_or(&message.sender, message.sender_name.as_deref())
                     }),
                     text: message.content.full_summary_in(locale),
                     time: crate::util::clock(message.timestamp),
+                    timestamp: message.timestamp,
                 })
                 .collect()
         })
         .unwrap_or_default();
+    let unread_before =
+        conversation.and_then(|c| preview_unread_before(&c.messages, &rows, unread_count));
 
-    let height = (ui.ctx().content_rect().height() - 220.0).clamp(120.0, 420.0);
-    egui::ScrollArea::vertical()
-        .id_salt(("chat-preview", chat_id))
-        .max_height(height)
-        .min_scrolled_height(height)
-        .auto_shrink([false, true])
-        .stick_to_bottom(true)
+    let max_height = (ui.ctx().content_rect().height() - 240.0).clamp(140.0, 380.0);
+    Frame::new()
+        .fill(palette.chat)
+        .stroke(Stroke::new(1.0, palette.outline))
+        .corner_radius(CornerRadius::same(theme::RADIUS))
+        .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            if rows.is_empty() {
-                ui.horizontal(|ui| {
-                    if loading {
-                        theme::spinner(ui, 16.0, palette.accent);
-                    }
-                    let note = if loading {
-                        crate::i18n::gettext(locale, "Loading…")
-                    } else {
-                        crate::i18n::gettext(locale, "No messages yet")
-                    };
-                    theme::text(ui, note, theme::regular(13.0), palette.secondary);
-                });
-                return;
-            }
-            let bubble_width = (ui.available_width() * 0.8).max(120.0);
-            for row in &rows {
-                let (align, fill) = if row.from_me {
-                    (Align::Max, palette.bubble_out)
-                } else {
-                    (Align::Min, palette.bubble_in)
-                };
-                ui.with_layout(Layout::top_down(align), |ui| {
-                    Frame::new()
-                        .fill(fill)
-                        .corner_radius(CornerRadius::same(theme::RADIUS))
-                        .inner_margin(Margin::symmetric(10, 6))
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            let inner = bubble_width - 20.0;
-                            if let Some(sender) = &row.sender {
-                                widgets::line(
-                                    ui,
-                                    sender,
-                                    theme::semibold(12.0),
-                                    palette.accent,
-                                    inner,
-                                    1,
-                                )
-                                .show(ui, palette.accent);
+            egui::ScrollArea::vertical()
+                .id_salt(("chat-preview", chat_id))
+                .max_height(max_height)
+                .auto_shrink([false, true])
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if rows.is_empty() {
+                        ui.horizontal(|ui| {
+                            if loading {
+                                theme::spinner(ui, 16.0, palette.accent);
                             }
-                            widgets::line(
-                                ui,
-                                &row.text,
-                                theme::regular(14.0),
-                                palette.text,
-                                inner,
-                                8,
-                            )
-                            .show(ui, palette.text);
-                            theme::text(ui, &row.time, theme::regular(11.0), palette.secondary);
+                            let note = if loading {
+                                crate::i18n::gettext(locale, "Loading…")
+                            } else {
+                                crate::i18n::gettext(locale, "No messages yet")
+                            };
+                            theme::text(ui, note, theme::regular(13.0), palette.secondary);
                         });
+                        return;
+                    }
+                    let bubble_max = (ui.available_width() * 0.82).max(120.0);
+                    let inner_max = (bubble_max - 18.0).max(80.0);
+                    let mut previous_day = None;
+                    let mut previous: Option<&PreviewRow> = None;
+
+                    for row in &rows {
+                        let day = crate::util::day_key(row.timestamp);
+                        let new_day = day.is_some() && day != previous_day;
+                        let show_unread = unread_before.as_deref() == Some(row.id.as_str());
+
+                        if new_day {
+                            if previous.is_some() {
+                                ui.add_space(8.0);
+                            }
+                            let label = crate::util::day_label(locale, row.timestamp);
+                            if !label.is_empty() {
+                                ui.vertical_centered(|ui| widgets::chip(ui, &palette, &label));
+                                ui.add_space(6.0);
+                            }
+                        }
+                        if show_unread {
+                            if previous.is_some() && !new_day {
+                                ui.add_space(6.0);
+                            }
+                            let label = crate::i18n::ngettext(
+                                locale,
+                                "{} unread message",
+                                "{} unread messages",
+                                unread_count,
+                            )
+                            .replace("{}", &unread_count.to_string());
+                            preview_unread_line(ui, &palette, &label);
+                            ui.add_space(6.0);
+                        }
+
+                        let same_run = !new_day
+                            && !show_unread
+                            && previous.is_some_and(|prev| preview_same_run(prev, row));
+                        if previous.is_some() && !new_day && !show_unread {
+                            ui.add_space(if same_run { 2.0 } else { 7.0 });
+                        }
+
+                        let (align, fill) = if row.from_me {
+                            (Align::Max, palette.bubble_out)
+                        } else {
+                            (Align::Min, palette.bubble_in)
+                        };
+                        let show_sender = !same_run;
+                        ui.with_layout(Layout::top_down(align), |ui| {
+                            Frame::new()
+                                .fill(fill)
+                                .corner_radius(CornerRadius::same(theme::RADIUS))
+                                .inner_margin(Margin::symmetric(9, 5))
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    let sender_line = show_sender
+                                        .then(|| {
+                                            row.sender.as_deref().map(|sender| {
+                                                widgets::line(
+                                                    ui,
+                                                    sender,
+                                                    theme::semibold(12.0),
+                                                    palette.accent,
+                                                    inner_max,
+                                                    1,
+                                                )
+                                            })
+                                        })
+                                        .flatten();
+                                    let text_line = widgets::line(
+                                        ui,
+                                        &row.text,
+                                        theme::regular(13.5),
+                                        palette.text,
+                                        inner_max,
+                                        8,
+                                    );
+                                    let time_galley = ui.painter().layout_no_wrap(
+                                        row.time.clone(),
+                                        theme::regular(11.0),
+                                        palette.secondary,
+                                    );
+                                    let time_gap = 8.0;
+                                    let last_row_width = text_line
+                                        .galley
+                                        .rows
+                                        .last()
+                                        .map_or(0.0, |r| r.rect().width());
+                                    let inline_time =
+                                        last_row_width + time_gap + time_galley.size().x
+                                            <= inner_max;
+
+                                    if let Some(sender) = &sender_line {
+                                        sender.show(ui, palette.accent);
+                                    }
+                                    if inline_time {
+                                        let width = text_line
+                                            .size()
+                                            .x
+                                            .max(last_row_width + time_gap + time_galley.size().x)
+                                            .max(sender_line.as_ref().map_or(0.0, |s| s.size().x));
+                                        let height = text_line.size().y.max(time_galley.size().y);
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            vec2(width, height),
+                                            Sense::hover(),
+                                        );
+                                        if ui.is_rect_visible(rect) {
+                                            text_line.paint(ui, rect.min, palette.text);
+                                            ui.painter().galley(
+                                                pos2(
+                                                    rect.right() - time_galley.size().x,
+                                                    rect.bottom() - time_galley.size().y,
+                                                ),
+                                                time_galley,
+                                                palette.secondary,
+                                            );
+                                        }
+                                    } else {
+                                        let width =
+                                            text_line.size().x.max(time_galley.size().x).max(
+                                                sender_line.as_ref().map_or(0.0, |s| s.size().x),
+                                            );
+                                        let height =
+                                            text_line.size().y + 2.0 + time_galley.size().y;
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            vec2(width, height),
+                                            Sense::hover(),
+                                        );
+                                        if ui.is_rect_visible(rect) {
+                                            text_line.paint(ui, rect.min, palette.text);
+                                            ui.painter().galley(
+                                                pos2(
+                                                    rect.right() - time_galley.size().x,
+                                                    rect.bottom() - time_galley.size().y,
+                                                ),
+                                                time_galley,
+                                                palette.secondary,
+                                            );
+                                        }
+                                    }
+                                });
+                        });
+
+                        previous_day = day;
+                        previous = Some(row);
+                    }
                 });
-            }
         });
 
     ui.add_space(10.0);
