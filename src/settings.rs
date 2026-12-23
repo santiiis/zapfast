@@ -415,6 +415,101 @@ pub enum NotificationSound {
     Custom(std::path::PathBuf),
 }
 
+/// One of the three daily time slots for scheduled themes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeSlot {
+    /// 06:00 – 12:59
+    Morning,
+    /// 13:00 – 18:59
+    Afternoon,
+    /// 19:00 – 05:59
+    Night,
+}
+
+/// Theme picked for a scheduled time slot: either a built-in theme or a custom
+/// palette filename.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+pub enum ScheduledThemeChoice {
+    Builtin(ThemeChoice),
+    Custom(String),
+}
+
+impl ScheduledThemeChoice {
+    pub fn label(&self, locale: crate::i18n::Locale) -> String {
+        match self {
+            Self::Builtin(choice) => choice.said(locale).into_owned(),
+            Self::Custom(name) => fastframe_theme::display_name(name).to_owned(),
+        }
+    }
+}
+
+/// Automatic theme switching by time of day (morning 06:00, afternoon 13:00,
+/// night 19:00). When disabled, the regular `Settings::theme` applies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeSchedule {
+    pub enabled: bool,
+    pub morning: ScheduledThemeChoice,
+    pub afternoon: ScheduledThemeChoice,
+    pub night: ScheduledThemeChoice,
+}
+
+impl Default for ThemeSchedule {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            morning: ScheduledThemeChoice::Builtin(ThemeChoice::Light),
+            afternoon: ScheduledThemeChoice::Builtin(ThemeChoice::System),
+            night: ScheduledThemeChoice::Builtin(ThemeChoice::Dark),
+        }
+    }
+}
+
+impl ThemeSchedule {
+    pub fn slot_for_hour(hour: i8) -> ThemeSlot {
+        match hour {
+            6..=12 => ThemeSlot::Morning,
+            13..=18 => ThemeSlot::Afternoon,
+            _ => ThemeSlot::Night,
+        }
+    }
+
+    pub fn choice(&self, slot: ThemeSlot) -> &ScheduledThemeChoice {
+        match slot {
+            ThemeSlot::Morning => &self.morning,
+            ThemeSlot::Afternoon => &self.afternoon,
+            ThemeSlot::Night => &self.night,
+        }
+    }
+
+    pub fn choice_for_hour(&self, hour: i8) -> &ScheduledThemeChoice {
+        self.choice(Self::slot_for_hour(hour))
+    }
+
+    pub fn set(&mut self, slot: ThemeSlot, choice: ScheduledThemeChoice) {
+        match slot {
+            ThemeSlot::Morning => self.morning = choice,
+            ThemeSlot::Afternoon => self.afternoon = choice,
+            ThemeSlot::Night => self.night = choice,
+        }
+    }
+
+    /// Seconds from `(hour, minute, second)` until the next 06:00, 13:00, or
+    /// 19:00 boundary (at least 1).
+    pub fn seconds_until_next_change(hour: i8, minute: i8, second: i8) -> u64 {
+        let now_secs =
+            (hour.max(0) as u64) * 3600 + (minute.max(0) as u64) * 60 + (second.max(0) as u64);
+        let boundaries = [6 * 3600, 13 * 3600, 19 * 3600];
+        let next = boundaries
+            .into_iter()
+            .find(|&b| b > now_secs)
+            .unwrap_or(24 * 3600 + 6 * 3600);
+        (next - now_secs).max(1)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -422,6 +517,9 @@ pub struct Settings {
     #[serde(default)]
     pub version: u32,
     pub theme: ThemeChoice,
+    /// Optional automatic theme schedule (morning 06:00, afternoon 13:00, night 19:00).
+    #[serde(default)]
+    pub theme_schedule: ThemeSchedule,
     /// Whether a `"system"` theme is really Messages. The file says
     /// `"system"` for Messages, which releases before it read as Follow
     /// system instead of rejecting the whole file; this marks the rest.
@@ -687,6 +785,7 @@ impl Default for Settings {
         Self {
             version: SETTINGS_VERSION,
             theme: ThemeChoice::System,
+            theme_schedule: ThemeSchedule::default(),
             messages_theme: false,
             font: FontChoice::System,
             custom_titlebar: false,
@@ -1212,6 +1311,7 @@ mod tests {
         // Follow system stays Follow system, without the mark.
         let system = Settings {
             theme: ThemeChoice::System,
+            theme_schedule: ThemeSchedule::default(),
             ..Settings::default()
         };
         system.save(&path).unwrap();

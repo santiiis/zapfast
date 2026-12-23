@@ -3667,6 +3667,11 @@ pub enum Action {
     SetCustomTitlebar(bool),
     SetInterfaceLanguage(Option<crate::i18n::Locale>),
     SetCustomTheme(String),
+    /// Sets the theme for a scheduled time-of-day slot.
+    SetScheduledTheme(
+        crate::settings::ThemeSlot,
+        crate::settings::ScheduledThemeChoice,
+    ),
     SetWallpaperColor(crate::settings::WallpaperColor),
     SetWallpaperDoodles(bool),
     /// Asks for an image to use as the chat wallpaper.

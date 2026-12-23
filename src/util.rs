@@ -484,6 +484,12 @@ pub fn day_key(unix_seconds: i64) -> Option<Date> {
     zoned(unix_seconds).map(|when| when.date())
 }
 
+/// Local `(hour, minute, second)` for a Unix timestamp.
+pub fn local_hms(unix_seconds: i64) -> Option<(i8, i8, i8)> {
+    let when = zoned(unix_seconds)?;
+    Some((when.hour(), when.minute(), when.second()))
+}
+
 /// Unix-second half-open range for a local calendar day.
 pub fn day_bounds(date: Date) -> Option<(i64, i64)> {
     day_bounds_in(date, &zone())

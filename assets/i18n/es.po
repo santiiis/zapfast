@@ -4120,6 +4120,26 @@ msgstr "Ocultar ZapFast en capturas"
 msgid "Hidden from screen captures (Ctrl+Shift+H)"
 msgstr "Oculto en capturas (Ctrl+Shift+H)"
 
+#: src/ui/settings.rs
+msgid "Scheduled themes"
+msgstr "Temas por horario"
+
+#: src/ui/settings.rs
+msgid "Switch themes automatically at 06:00 (morning), 13:00 (afternoon), and 19:00 (night)."
+msgstr "Cambia de tema automáticamente a las 06:00 (mañana), 13:00 (tarde) y 19:00 (noche)."
+
+#: src/ui/settings.rs
+msgid "Morning (06:00)"
+msgstr "Mañana (06:00)"
+
+#: src/ui/settings.rs
+msgid "Afternoon (13:00)"
+msgstr "Tarde (13:00)"
+
+#: src/ui/settings.rs
+msgid "Night (19:00)"
+msgstr "Noche (19:00)"
+
 #~ msgid "Back to the chats"
 #~ msgstr "Volver a los chats"
 

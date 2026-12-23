@@ -388,6 +388,25 @@ fn sections(app: &App) -> Vec<Section> {
         Text::default()
     };
     appearance.row(translated(locale, "Theme"), detail, theme_picker);
+    appearance.toggle(
+        translated(locale, "Scheduled themes"),
+        translated(
+            locale,
+            "Switch themes automatically at 06:00 (morning), 13:00 (afternoon), and 19:00 (night).",
+        ),
+        |settings| &mut settings.theme_schedule.enabled,
+    );
+    if app.settings.theme_schedule.enabled {
+        appearance.row(translated(locale, "Morning (06:00)"), "", |ui, app| {
+            scheduled_theme_picker(ui, app, crate::settings::ThemeSlot::Morning)
+        });
+        appearance.row(translated(locale, "Afternoon (13:00)"), "", |ui, app| {
+            scheduled_theme_picker(ui, app, crate::settings::ThemeSlot::Afternoon)
+        });
+        appearance.row(translated(locale, "Night (19:00)"), "", |ui, app| {
+            scheduled_theme_picker(ui, app, crate::settings::ThemeSlot::Night)
+        });
+    }
     appearance.row(
         translated(locale, "Font"),
         translated(
@@ -1155,6 +1174,57 @@ fn keyed(text: Text) -> Text {
         shown: super::keys::label(&text.shown).into(),
         source: text.source,
     }
+}
+
+/// Theme menu for one scheduled time-of-day slot.
+fn scheduled_theme_picker(ui: &mut egui::Ui, app: &mut App, slot: crate::settings::ThemeSlot) {
+    use crate::settings::ScheduledThemeChoice;
+    let palette = app.palette;
+    let current = app.settings.theme_schedule.choice(slot).clone();
+    let selected = current.label(app.locale);
+    ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+        let response = egui::ComboBox::from_id_salt(("scheduled_theme", slot as u8))
+            .selected_text(" ")
+            .width(200.0_f32.min(ui.available_width()))
+            .height(280.0)
+            .show_ui(ui, |ui| {
+                for &choice in ThemeChoice::ALL {
+                    let item = ScheduledThemeChoice::Builtin(choice);
+                    if theme_option(ui, &palette, &choice.said(app.locale), current == item) {
+                        app.actions.push(Action::SetScheduledTheme(slot, item));
+                    }
+                }
+                if app.custom_themes.picker_themes().next().is_some() {
+                    ui.separator();
+                }
+                for custom in app.custom_themes.picker_themes() {
+                    let item = ScheduledThemeChoice::Custom(custom.filename.clone());
+                    if theme_option(
+                        ui,
+                        &palette,
+                        fastframe_theme::display_name(&custom.filename),
+                        current == item,
+                    ) {
+                        app.actions.push(Action::SetScheduledTheme(slot, item));
+                    }
+                }
+            });
+        theme::reveal_focus(&response.response);
+        let rect = response.response.rect;
+        let text = widgets::line(
+            ui,
+            &selected,
+            theme::regular(14.0),
+            palette.text,
+            rect.width() - 36.0,
+            1,
+        );
+        text.paint(
+            ui,
+            egui::pos2(rect.left() + 8.0, rect.center().y - text.size().y / 2.0),
+            palette.text,
+        );
+    });
 }
 
 /// The theme menu and the button that opens the themes folder.

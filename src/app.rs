@@ -8112,8 +8112,38 @@ impl App {
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
-        let preference = self.settings.cached_palette().map_or_else(
-            || match self.settings.theme {
+        let now = crate::util::local_hms(crate::util::now());
+        if self.settings.theme_schedule.enabled {
+            let secs = now.map_or(60, |(h, m, s)| {
+                crate::settings::ThemeSchedule::seconds_until_next_change(h, m, s)
+            });
+            // Re-check periodically (up to 60s) so sleeping/waking the PC or
+            // crossing 06:00 / 13:00 / 19:00 applies the new theme promptly.
+            let wait = Duration::from_secs(secs.min(60));
+            ctx.request_repaint_after(wait);
+            self.waker.wake_after(wait);
+        }
+        let hour = now.map(|(h, _, _)| h);
+        self.apply_theme_at(ctx, hour);
+    }
+
+    fn apply_theme_at(&mut self, ctx: &egui::Context, local_hour: Option<i8>) {
+        let scheduled = self
+            .settings
+            .theme_schedule
+            .enabled
+            .then(|| local_hour.map(|h| self.settings.theme_schedule.choice_for_hour(h).clone()))
+            .flatten();
+        let (effective_choice, custom_palette) = match scheduled {
+            Some(crate::settings::ScheduledThemeChoice::Builtin(choice)) => (choice, None),
+            Some(crate::settings::ScheduledThemeChoice::Custom(filename)) => (
+                self.settings.theme,
+                self.custom_themes.find(&filename).map(|t| t.palette),
+            ),
+            None => (self.settings.theme, self.settings.cached_palette()),
+        };
+        let preference = custom_palette.map_or_else(
+            || match effective_choice {
                 ThemeChoice::Dark => egui::ThemePreference::Dark,
                 ThemeChoice::Light => egui::ThemePreference::Light,
                 // Messages follows the system's appearance, as Messages does.
@@ -8160,8 +8190,8 @@ impl App {
                     == egui::Theme::Dark
             }
         };
-        let palette = self.settings.cached_palette().unwrap_or_else(|| {
-            if self.settings.theme == ThemeChoice::Messages {
+        let palette = custom_palette.unwrap_or_else(|| {
+            if effective_choice == ThemeChoice::Messages {
                 if dark {
                     Palette::messages()
                 } else {
@@ -10880,6 +10910,11 @@ impl App {
                     self.apply_theme(ctx);
                     self.apply_content_protection(ctx);
                 }
+            }
+            Action::SetScheduledTheme(slot, choice) => {
+                self.settings.theme_schedule.set(slot, choice);
+                self.mark_settings_dirty();
+                self.apply_theme(ctx);
             }
             Action::SetWallpaperColor(color) => {
                 if self.palette.dark {
@@ -19314,6 +19349,57 @@ mod tests {
             &ctx,
         );
         assert!(app.dialog.is_none());
+    }
+
+    /// Scheduled themes switch automatically by local hour (06:00 morning,
+    /// 13:00 afternoon, 19:00 night), and yield to the regular theme when off.
+    #[test]
+    fn scheduled_themes_follow_time_of_day_and_yield_when_disabled() {
+        use crate::settings::{ScheduledThemeChoice, ThemeSchedule, ThemeSlot};
+
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.settings.theme = ThemeChoice::Light;
+        app.settings.theme_schedule = ThemeSchedule {
+            enabled: true,
+            morning: ScheduledThemeChoice::Builtin(ThemeChoice::Light),
+            afternoon: ScheduledThemeChoice::Builtin(ThemeChoice::Messages),
+            night: ScheduledThemeChoice::Builtin(ThemeChoice::Dark),
+        };
+
+        app.apply_theme_at(&ctx, Some(6));
+        assert!(!app.palette.dark, "06:00 uses morning Light");
+        assert_eq!(app.palette, Palette::light());
+
+        app.apply_theme_at(&ctx, Some(13));
+        assert_eq!(
+            app.palette.bubbles,
+            crate::theme::BubbleStyle::Messages,
+            "13:00 uses afternoon Messages"
+        );
+
+        app.apply_theme_at(&ctx, Some(19));
+        assert!(app.palette.dark, "19:00 uses night Dark");
+        assert_eq!(app.palette, Palette::dark());
+
+        app.apply_theme_at(&ctx, Some(3));
+        assert!(app.palette.dark, "03:00 still uses night Dark");
+
+        // Disabled: regular theme selector wins even at 22:00.
+        app.settings.theme_schedule.enabled = false;
+        app.apply_theme_at(&ctx, Some(22));
+        assert_eq!(app.palette, Palette::light());
+
+        // Slot boundaries and next-change timing.
+        assert_eq!(ThemeSchedule::slot_for_hour(5), ThemeSlot::Night);
+        assert_eq!(ThemeSchedule::slot_for_hour(6), ThemeSlot::Morning);
+        assert_eq!(ThemeSchedule::slot_for_hour(12), ThemeSlot::Morning);
+        assert_eq!(ThemeSchedule::slot_for_hour(13), ThemeSlot::Afternoon);
+        assert_eq!(ThemeSchedule::slot_for_hour(18), ThemeSlot::Afternoon);
+        assert_eq!(ThemeSchedule::slot_for_hour(19), ThemeSlot::Night);
+        assert_eq!(ThemeSchedule::seconds_until_next_change(5, 59, 30), 30);
+        assert_eq!(ThemeSchedule::seconds_until_next_change(12, 59, 0), 60);
+        assert_eq!(ThemeSchedule::seconds_until_next_change(18, 59, 59), 1);
     }
 
     /// Toggling hide-in-captures sends `ViewportCommand::ContentProtected`,
