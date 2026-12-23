@@ -167,6 +167,8 @@ pub enum ChatFilter {
     Private,
     /// Chats marked as a favorite, here or on the phone.
     Favorites,
+    /// Chats marked "Reply later" locally on this computer.
+    ReplyLater,
     Groups,
     /// Followed channels (newsletters), kept out of the other filters as in
     /// the official apps.
@@ -194,6 +196,7 @@ impl ListFilter {
             ChatFilter::Unread => "unread",
             ChatFilter::Private => "private",
             ChatFilter::Favorites => "favorites",
+            ChatFilter::ReplyLater => "reply_later",
             ChatFilter::Groups => "groups",
             ChatFilter::Channels => "channels",
         };
@@ -210,6 +213,7 @@ impl ListFilter {
             "unread" => ChatFilter::Unread,
             "private" => ChatFilter::Private,
             "favorites" => ChatFilter::Favorites,
+            "reply_later" => ChatFilter::ReplyLater,
             "groups" => ChatFilter::Groups,
             "channels" => ChatFilter::Channels,
             _ => return None,
@@ -219,11 +223,12 @@ impl ListFilter {
 }
 
 impl ChatFilter {
-    pub const EVERY: [Self; 6] = [
+    pub const EVERY: [Self; 7] = [
         Self::All,
         Self::Unread,
         Self::Private,
         Self::Favorites,
+        Self::ReplyLater,
         Self::Groups,
         Self::Channels,
     ];
@@ -235,6 +240,7 @@ impl ChatFilter {
             Self::Unread => gettext(locale, "Unread"),
             Self::Private => gettext(locale, "Private"),
             Self::Favorites => gettext(locale, "Favorites"),
+            Self::ReplyLater => gettext(locale, "Reply later"),
             Self::Groups => gettext(locale, "Groups"),
             Self::Channels => gettext(locale, "Channels"),
         }
@@ -246,6 +252,7 @@ impl ChatFilter {
             Self::Unread => chat.looks_unread() && !chat.is_channel(),
             Self::Private => chat.kind == ChatKind::Direct,
             Self::Favorites => chat.favorite && !chat.is_channel(),
+            Self::ReplyLater => false,
             Self::Groups => chat.kind == ChatKind::Group,
             Self::Channels => chat.is_channel(),
         }
@@ -3527,6 +3534,8 @@ pub enum Action {
     },
     /// Marks a chat as a favorite, or removes the mark, here and on the phone.
     SetFavorite(ChatId, bool),
+    /// Toggles the local-only "Reply later" flag for a chat on this computer.
+    ToggleReplyLater(ChatId),
     ShowDialog(Dialog),
     CloseDialog,
     ToggleSidebar,

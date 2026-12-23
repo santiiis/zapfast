@@ -3808,7 +3808,7 @@ impl App {
                 _ if !filtering => true,
                 Some(label) => self.chat_wears(chat, label),
                 None => {
-                    self.chat_filter.matches(chat)
+                    self.matches_chat_filter(self.chat_filter, chat)
                         || (self.chat_filter == ChatFilter::Unread
                             && self.unread_kept.contains(&chat.id))
                 }
@@ -4020,11 +4020,32 @@ impl App {
     }
 
     /// Unarchived chats with unread messages that a filter would list.
+    pub fn is_reply_later(&self, chat: &str) -> bool {
+        self.account().settings.reply_later.contains(chat)
+    }
+
+    pub fn matches_chat_filter(&self, filter: ChatFilter, chat: &Chat) -> bool {
+        match filter {
+            ChatFilter::ReplyLater => self.is_reply_later(&chat.id),
+            _ => filter.matches(chat),
+        }
+    }
+
+    pub fn reply_later_count(&self) -> usize {
+        self.chats
+            .iter()
+            .filter(|chat| !chat.archived && !chat.locked && self.is_reply_later(&chat.id))
+            .count()
+    }
+
     pub fn unread_chats(&self, filter: ChatFilter) -> usize {
         self.chats
             .iter()
             .filter(|chat| {
-                !chat.archived && !chat.locked && chat.looks_unread() && filter.matches(chat)
+                !chat.archived
+                    && !chat.locked
+                    && chat.looks_unread()
+                    && self.matches_chat_filter(filter, chat)
             })
             .count()
     }
@@ -10248,6 +10269,13 @@ impl App {
                     known.favorite_position = u32::MAX;
                 }
                 self.backend.send(Command::SetFavorite(chat, favorite));
+            }
+            Action::ToggleReplyLater(chat) => {
+                let set = &mut self.account_mut().settings.reply_later;
+                if !set.remove(&chat) {
+                    set.insert(chat);
+                }
+                self.account_mut().mark_settings_dirty();
             }
             Action::ShowDialog(dialog) => {
                 self.cancel_contact_dialog_request();
@@ -17926,10 +17954,12 @@ mod tests {
     fn the_playing_clip_keeps_its_controls_in_other_chats() {
         let mut app = app();
         let ctx = egui::Context::default();
-        app.chats
-            .push(Chat::new("1@s.whatsapp.net".into(), "Ada".into()));
-        app.chats
-            .push(Chat::new("2@s.whatsapp.net".into(), "Bob".into()));
+        let mut ada = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
+        ada.last_activity = 10;
+        let mut bob = Chat::new("2@s.whatsapp.net".into(), "Bob".into());
+        bob.last_activity = 20;
+        app.chats.push(ada);
+        app.chats.push(bob);
         assert_eq!(app.voice_elsewhere(), None);
         app.player.hold_paused("clip");
         app.voice_clip_chat = Some("1@s.whatsapp.net".into());
@@ -19349,6 +19379,49 @@ mod tests {
             &ctx,
         );
         assert!(app.dialog.is_none());
+    }
+
+    /// Marking a chat "Reply later" stays local to this computer (no backend
+    /// command is sent), persists in account settings, and filters the list.
+    #[test]
+    fn reply_later_is_local_only_and_filters_chats() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let mut ada = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
+        ada.last_activity = 10;
+        let mut bob = Chat::new("2@s.whatsapp.net".into(), "Bob".into());
+        bob.last_activity = 20;
+        app.chats.push(ada);
+        app.chats.push(bob);
+
+        app.apply(Action::ToggleReplyLater("1@s.whatsapp.net".into()), &ctx);
+        assert!(app.is_reply_later("1@s.whatsapp.net"));
+        assert!(!app.is_reply_later("2@s.whatsapp.net"));
+        assert_eq!(app.reply_later_count(), 1);
+        assert!(
+            commands.try_recv().is_err(),
+            "reply later is local-only and never talks to WhatsApp"
+        );
+
+        app.chat_filter = ChatFilter::ReplyLater;
+        let visible: Vec<&str> = app
+            .visible_chats()
+            .into_iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(visible, ["1@s.whatsapp.net"]);
+
+        // Persists in AccountSettings JSON.
+        let json = serde_json::to_string(&app.account().settings).unwrap();
+        let restored: crate::settings::AccountSettings = serde_json::from_str(&json).unwrap();
+        assert!(restored.reply_later.contains("1@s.whatsapp.net"));
+
+        // Toggling again removes it.
+        app.apply(Action::ToggleReplyLater("1@s.whatsapp.net".into()), &ctx);
+        assert!(!app.is_reply_later("1@s.whatsapp.net"));
+        assert!(app.visible_chats().is_empty());
     }
 
     /// Scheduled themes switch automatically by local hour (06:00 morning,
@@ -28998,10 +29071,12 @@ mod tests {
     #[test]
     fn opening_a_chat_keeps_drafts_apart() {
         let mut app = app();
-        app.chats
-            .push(Chat::new("1@s.whatsapp.net".into(), "Ada".into()));
-        app.chats
-            .push(Chat::new("2@s.whatsapp.net".into(), "Bob".into()));
+        let mut ada = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
+        ada.last_activity = 10;
+        let mut bob = Chat::new("2@s.whatsapp.net".into(), "Bob".into());
+        bob.last_activity = 20;
+        app.chats.push(ada);
+        app.chats.push(bob);
         app.open_chat("1@s.whatsapp.net".into());
         app.composer = "hello ada".into();
         app.open_chat("2@s.whatsapp.net".into());

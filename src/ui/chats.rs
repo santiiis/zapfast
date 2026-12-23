@@ -747,6 +747,7 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
             for filter in ChatFilter::EVERY {
                 let count = match filter {
                     ChatFilter::All => 0,
+                    ChatFilter::ReplyLater => app.reply_later_count(),
                     _ => app.unread_chats(filter),
                 };
                 let selected = !app.locked_folder_open()
@@ -767,6 +768,7 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
                     ChatFilter::Unread => Stop::Unread,
                     ChatFilter::Private => Stop::Private,
                     ChatFilter::Favorites => Stop::Favorites,
+                    ChatFilter::ReplyLater => Stop::ReplyLater,
                     ChatFilter::Groups => Stop::Groups,
                     ChatFilter::Channels => Stop::Channels,
                 });
@@ -980,6 +982,7 @@ fn all_unread_row(app: &App, ui: &mut egui::Ui, row: &crate::app::UnreadRow) -> 
                 community: None,
                 muted: row.muted,
                 pinned: false,
+                reply_later: false,
             },
         );
         // The account it came to, ringed in the row's own colour, where
@@ -1257,6 +1260,9 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
                 ChatFilter::Private => crate::i18n::gettext(locale, "No private chats"),
                 ChatFilter::Channels => crate::i18n::gettext(locale, "No channels"),
                 ChatFilter::Favorites => crate::i18n::gettext(locale, "No favorites yet"),
+                ChatFilter::ReplyLater => {
+                    crate::i18n::gettext(locale, "No chats to reply to later")
+                }
                 _ => crate::i18n::gettext(locale, "No groups"),
             };
             (
@@ -1912,6 +1918,7 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
                     .map(|(name, color)| (name.as_str(), *color)),
                 muted,
                 pinned: chat.pinned,
+                reply_later: app.is_reply_later(&chat.id),
             },
         );
         let mut x = left;
@@ -2066,6 +2073,7 @@ struct RowHead<'a> {
     community: Option<(&'a str, egui::Color32)>,
     muted: bool,
     pinned: bool,
+    reply_later: bool,
 }
 
 /// Where a row's preview line goes, once [`paint_row_head`] drew the rest.
@@ -2180,6 +2188,14 @@ fn paint_row_head(
         let icon_rect =
             Rect::from_center_size(pos2(badge_right - 8.0, line_y + 8.0), Vec2::splat(14.0));
         Icon::Pin.image(palette.dim, 14.0).paint_at(ui, icon_rect);
+        badge_right -= 20.0;
+    }
+    if head.reply_later {
+        let icon_rect =
+            Rect::from_center_size(pos2(badge_right - 8.0, line_y + 8.0), Vec2::splat(14.0));
+        Icon::Clock
+            .image(palette.accent, 14.0)
+            .paint_at(ui, icon_rect);
         badge_right -= 20.0;
     }
     let preview_color = if unread && !muted {
@@ -2626,6 +2642,15 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
             app.actions
                 .push(Action::SetFavorite(chat.id.clone(), !chat.favorite));
         }
+    }
+    let reply_later = app.is_reply_later(&chat.id);
+    let reply_later_label = if reply_later {
+        crate::i18n::gettext(locale, "Remove from reply later")
+    } else {
+        crate::i18n::gettext(locale, "Reply later")
+    };
+    if super::menu::item(ui, Some(Icon::Clock), reply_later_label.as_ref()) {
+        app.actions.push(Action::ToggleReplyLater(chat.id.clone()));
     }
     let archive_label = if chat.archived {
         crate::i18n::gettext(locale, "Unarchive")

@@ -1076,6 +1076,9 @@ pub struct AccountSettings {
     /// The chip the Calls page last showed, as
     /// [`crate::model::CallFilter::key`] writes it; `None` shows every call.
     pub call_filter: Option<String>,
+    /// Chats marked "Reply later" on this computer only (never synced to WhatsApp).
+    #[serde(default)]
+    pub reply_later: std::collections::BTreeSet<String>,
 }
 
 impl Default for AccountSettings {
@@ -1092,6 +1095,7 @@ impl Default for AccountSettings {
             history_prefetch: false,
             list_filter: None,
             call_filter: None,
+            reply_later: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -1110,6 +1114,7 @@ impl AccountSettings {
             history_prefetch: false,
             list_filter: None,
             call_filter: None,
+            reply_later: std::collections::BTreeSet::new(),
         }
     }
 

@@ -56,6 +56,7 @@ pub enum Stop {
     Unread,
     Private,
     Favorites,
+    ReplyLater,
     Groups,
     Channels,
     /// One chip in the label row, by its position among the labels.

@@ -4140,6 +4140,18 @@ msgstr "Tarde (13:00)"
 msgid "Night (19:00)"
 msgstr "Noche (19:00)"
 
+#: src/model.rs src/ui/chats.rs
+msgid "Reply later"
+msgstr "Responder después"
+
+#: src/ui/chats.rs
+msgid "Remove from reply later"
+msgstr "Quitar de responder después"
+
+#: src/ui/chats.rs
+msgid "No chats to reply to later"
+msgstr "No hay chats para responder después"
+
 #~ msgid "Back to the chats"
 #~ msgstr "Volver a los chats"
 
