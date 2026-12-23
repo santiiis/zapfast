@@ -79,6 +79,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::ConfirmResetInviteLink(_)
                 | Dialog::ConfirmRemoveMember { .. }
                 | Dialog::ConfirmJoinCallLink { .. } => 380.0,
+                Dialog::ChatPreview(_) => {
+                    420.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0))
+                }
             });
             ui.spacing_mut().item_spacing.y = 8.0;
             match dialog {
@@ -111,6 +114,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     include_media,
                 } => super::chat_export::show(app, ui, &chat, include_media),
                 Dialog::BlockedContacts => super::blocking::list(app, ui),
+                Dialog::ChatPreview(chat) => chat_preview(app, ui, &chat),
                 Dialog::ConfirmBlock { chat, blocked, .. } => {
                     super::blocking::confirmation(app, ui, &chat, blocked)
                 }
@@ -1157,6 +1161,135 @@ fn selected_message_count(locale: crate::i18n::Locale, count: usize) -> String {
         count as u32,
     )
     .replace("{count}", &count.to_string())
+}
+/// How many of a chat's latest messages its preview shows.
+pub(crate) const CHAT_PREVIEW_MESSAGES: usize = 20;
+
+/// One message as the chat preview draws it: plain text only, so a photo,
+/// voice message or sticker is its label and nothing is downloaded or played.
+struct PreviewRow {
+    from_me: bool,
+    sender: Option<String>,
+    text: String,
+    time: String,
+}
+
+/// A read-only peek at a chat's latest messages, as a long press does on
+/// the iPhone. It only reads what the window already holds: it never opens
+/// the chat, so nothing is marked read and no receipt is sent.
+fn chat_preview(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
+    use super::widgets;
+
+    let palette = app.palette;
+    let locale = app.locale;
+    let group = app.chat(chat_id).is_some_and(|chat| chat.is_group());
+    let name = app.chat_title_of(chat_id);
+    title(ui, app, &name);
+
+    let conversation = app.conversations.get(chat_id);
+    let loading = conversation.is_none_or(|c| c.messages.is_empty() && !c.complete);
+    let rows: Vec<PreviewRow> = conversation
+        .map(|c| {
+            let start = c.messages.len().saturating_sub(CHAT_PREVIEW_MESSAGES);
+            c.messages[start..]
+                .iter()
+                .map(|message| PreviewRow {
+                    from_me: message.from_me,
+                    sender: (group && !message.from_me).then(|| {
+                        app.display_name_or(&message.sender, message.sender_name.as_deref())
+                    }),
+                    text: message.content.full_summary_in(locale),
+                    time: crate::util::clock(message.timestamp),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let height = (ui.ctx().content_rect().height() - 220.0).clamp(120.0, 420.0);
+    egui::ScrollArea::vertical()
+        .id_salt(("chat-preview", chat_id))
+        .max_height(height)
+        .min_scrolled_height(height)
+        .auto_shrink([false, true])
+        .stick_to_bottom(true)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            if rows.is_empty() {
+                ui.horizontal(|ui| {
+                    if loading {
+                        theme::spinner(ui, 16.0, palette.accent);
+                    }
+                    let note = if loading {
+                        crate::i18n::gettext(locale, "Loading…")
+                    } else {
+                        crate::i18n::gettext(locale, "No messages yet")
+                    };
+                    theme::text(ui, note, theme::regular(13.0), palette.secondary);
+                });
+                return;
+            }
+            let bubble_width = (ui.available_width() * 0.8).max(120.0);
+            for row in &rows {
+                let (align, fill) = if row.from_me {
+                    (Align::Max, palette.bubble_out)
+                } else {
+                    (Align::Min, palette.bubble_in)
+                };
+                ui.with_layout(Layout::top_down(align), |ui| {
+                    Frame::new()
+                        .fill(fill)
+                        .corner_radius(CornerRadius::same(theme::RADIUS))
+                        .inner_margin(Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let inner = bubble_width - 20.0;
+                            if let Some(sender) = &row.sender {
+                                widgets::line(
+                                    ui,
+                                    sender,
+                                    theme::semibold(12.0),
+                                    palette.accent,
+                                    inner,
+                                    1,
+                                )
+                                .show(ui, palette.accent);
+                            }
+                            widgets::line(
+                                ui,
+                                &row.text,
+                                theme::regular(14.0),
+                                palette.text,
+                                inner,
+                                8,
+                            )
+                            .show(ui, palette.text);
+                            theme::text(ui, &row.time, theme::regular(11.0), palette.secondary);
+                        });
+                });
+            }
+        });
+
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if theme::pill_button(
+                ui,
+                &palette,
+                &crate::i18n::gettext(locale, "Open chat"),
+                true,
+            )
+            .clicked()
+            {
+                app.actions.push(Action::CloseDialog);
+                app.actions.push(Action::OpenChat(chat_id.to_owned()));
+            }
+            if theme::pill_button(ui, &palette, &crate::i18n::gettext(locale, "Close"), false)
+                .clicked()
+            {
+                app.actions.push(Action::CloseDialog);
+            }
+        });
+    });
 }
 
 fn confirm_delete_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {

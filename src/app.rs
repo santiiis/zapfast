@@ -10179,6 +10179,20 @@ impl App {
                     self.new_chat_search.clear();
                     self.new_group = Some(crate::new_group::Draft::adding(chat.clone(), existing));
                 }
+                if let Dialog::ChatPreview(chat) = &dialog {
+                    // A locked chat shows nothing outside its folder, and a
+                    // community is browsed rather than read.
+                    let hidden = self.chat(chat).is_none_or(|known| {
+                        (known.locked && !self.locked_folder_open())
+                            || self.is_community_parent(known)
+                    });
+                    if hidden {
+                        return;
+                    }
+                    // Reads the archive's latest page only: the chat is not
+                    // opened, so it stays unread and no receipt goes out.
+                    self.ensure_loaded(chat);
+                }
                 self.emoji_start = None;
                 self.mention_start = None;
                 if matches!(&dialog, Dialog::CreatePoll(_)) && !self.poll_creating {
@@ -19105,6 +19119,86 @@ mod tests {
             chat.archived = false;
             assert!(notification_eligible(&chat, now, now), "{id} unarchived");
         }
+    }
+    /// Previewing a chat from the list shows its latest messages without
+    /// opening it: the unread count stays, no read receipt or download is
+    /// asked for, and only "Open chat" opens it.
+    #[test]
+    fn chat_preview_does_not_mark_as_read() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let chat = "1@s.whatsapp.net";
+        let mut known = Chat::new(chat.into(), "Ada".into());
+        known.unread = 3;
+        known.unread_mention = Some("m24".into());
+        app.chats.push(known);
+
+        app.apply(Action::ShowDialog(Dialog::ChatPreview(chat.into())), &ctx);
+        assert_eq!(app.dialog, Some(Dialog::ChatPreview(chat.into())));
+        // The archive's page arrives as it would for a chat not on screen.
+        let conversation = app.conversations.entry(chat.into()).or_default();
+        conversation.merge(
+            (0..25)
+                .map(|n| message(chat, &format!("m{n}"), n))
+                .collect(),
+            false,
+        );
+        conversation.complete = true;
+
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| crate::ui::dialogs::show(&mut app, ui.ctx()),
+            );
+            output.textures_delta.clear();
+            app.apply_actions(&ctx);
+        }
+        assert_eq!(app.dialog, Some(Dialog::ChatPreview(chat.into())));
+        app.apply(Action::CloseDialog, &ctx);
+
+        let known = app.chat(chat).unwrap();
+        assert_eq!(known.unread, 3, "the unread count is untouched");
+        assert_eq!(known.unread_mention.as_deref(), Some("m24"));
+        assert!(app.open_chat.is_none(), "the chat is not opened");
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter()
+                .any(|command| matches!(command, Command::LoadChat { chat: c, before: None } if c == chat)),
+            "the latest page is read from the archive"
+        );
+        assert!(
+            !sent.iter().any(|command| matches!(
+                command,
+                Command::MarkRead { .. }
+                    | Command::Download { .. }
+                    | Command::DownloadMotion { .. }
+            )),
+            "no receipt or download: {sent:?}"
+        );
+    }
+
+    /// A locked chat is not previewed outside its folder.
+    #[test]
+    fn a_locked_chat_is_not_previewed_outside_its_folder() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let mut known = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
+        known.locked = true;
+        app.chats.push(known);
+        app.apply(
+            Action::ShowDialog(Dialog::ChatPreview("1@s.whatsapp.net".into())),
+            &ctx,
+        );
+        assert!(app.dialog.is_none());
     }
 
     /// A chat whose album holds `count` pictures.

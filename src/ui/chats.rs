@@ -2572,6 +2572,17 @@ fn compact_badge_center(avatar: Rect) -> egui::Pos2 {
 
 fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
     let locale = app.locale;
+    // A peek at the latest messages that leaves the chat unread.
+    if !app.is_community_parent(chat)
+        && super::menu::item(
+            ui,
+            Some(Icon::Eye),
+            &crate::i18n::gettext(locale, "Preview"),
+        )
+    {
+        app.actions
+            .push(Action::ShowDialog(Dialog::ChatPreview(chat.id.clone())));
+    }
     if chat.looks_unread()
         && super::menu::item(
             ui,

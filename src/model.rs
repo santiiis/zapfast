@@ -2783,6 +2783,9 @@ pub enum Dialog {
         messages: Vec<String>,
     },
     CreatePoll(ChatId),
+    /// Peeks at a chat's latest messages without opening it: nothing is
+    /// marked read, no receipt is sent, and no attachment is downloaded.
+    ChatPreview(ChatId),
     /// Picks the spot to send, from coordinates or a map link.
     SendLocation(ChatId),
     PollResults {
