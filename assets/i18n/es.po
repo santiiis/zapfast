@@ -4104,6 +4104,22 @@ msgstr "Vista previa"
 msgid "No messages yet"
 msgstr "Aún no hay mensajes"
 
+#: src/ui/settings.rs
+msgid "Hide in screen captures"
+msgstr "Ocultar en capturas"
+
+#: src/ui/settings.rs
+msgid "Keeps ZapFast out of screen shares, recordings, and screenshots, and hides names and messages in notifications. Ctrl+Shift+H toggles it."
+msgstr "Mantiene ZapFast oculto al compartir pantalla, grabar o hacer capturas, y oculta nombres y mensajes en las notificaciones. Ctrl+Shift+H lo alterna."
+
+#: src/ui/keys.rs
+msgid "Hide ZapFast from screen captures"
+msgstr "Ocultar ZapFast en capturas"
+
+#: src/ui/rail.rs
+msgid "Hidden from screen captures (Ctrl+Shift+H)"
+msgstr "Oculto en capturas (Ctrl+Shift+H)"
+
 #~ msgid "Back to the chats"
 #~ msgstr "Volver a los chats"
 

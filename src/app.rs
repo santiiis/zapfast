@@ -715,6 +715,8 @@ pub struct App {
     next_pending_id: AttachmentId,
     /// Whether the composer plus menu is open or closing.
     pub composer_tools_open: bool,
+    /// Last `ViewportCommand::ContentProtected` state applied to windows.
+    content_protected: Option<bool>,
     /// In-chat audio player.
     pub player: Player,
     /// In-chat video player.
@@ -1788,6 +1790,7 @@ impl App {
             pending_view_once: false,
             next_pending_id: 0,
             composer_tools_open: false,
+            content_protected: None,
             player: Player::new(waker.clone()),
             video: crate::video::Player::new(waker.clone()),
             video_chat: None,
@@ -2794,7 +2797,10 @@ impl App {
         let Some(chat) = self.chat(chat_id) else {
             return;
         };
-        if self.app_lock.is_locked() || !self.settings.notification_content {
+        if self.app_lock.is_locked()
+            || !self.settings.notification_content
+            || self.settings.hide_in_captures
+        {
             self.notify_without_content(chat_id, chat.is_group(), &message.id, limited);
             return;
         }
@@ -2920,6 +2926,7 @@ impl App {
         // Texture handles belong to the window's egui context. Keep the
         // underlying pictures and recreate handles for the new window.
         self.call_local_texture = None;
+        self.content_protected = None;
         self.call_remote_texture = None;
         self.call_member_textures.clear();
         self.camera_texture = None;
@@ -8083,6 +8090,27 @@ impl App {
         }
     }
 
+    fn apply_content_protection(&mut self, ctx: &egui::Context) {
+        let wanted = self.settings.hide_in_captures;
+        if self.content_protected == Some(wanted) {
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::ContentProtected(wanted));
+        let others: Vec<egui::ViewportId> = ctx.input(|input| {
+            input
+                .raw
+                .viewports
+                .keys()
+                .copied()
+                .filter(|id| *id != egui::ViewportId::ROOT)
+                .collect()
+        });
+        for id in others {
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::ContentProtected(wanted));
+        }
+        self.content_protected = Some(wanted);
+    }
+
     fn apply_theme(&mut self, ctx: &egui::Context) {
         let preference = self.settings.cached_palette().map_or_else(
             || match self.settings.theme {
@@ -10807,6 +10835,7 @@ impl App {
                 self.settings.custom_theme_cache = None;
                 self.mark_settings_dirty();
                 self.apply_theme(ctx);
+                self.apply_content_protection(ctx);
             }
             Action::SetFont(choice) => {
                 self.settings.font = choice;
@@ -10849,6 +10878,7 @@ impl App {
                     self.settings.custom_theme = Some(filename);
                     self.mark_settings_dirty();
                     self.apply_theme(ctx);
+                    self.apply_content_protection(ctx);
                 }
             }
             Action::SetWallpaperColor(color) => {
@@ -11183,6 +11213,11 @@ impl App {
                 self.backend.send(Command::Unlink);
             }
             Action::LockApp => self.lock_app(),
+            Action::ToggleHideInCaptures => {
+                self.settings.hide_in_captures = !self.settings.hide_in_captures;
+                self.mark_settings_dirty();
+                self.apply_content_protection(ctx);
+            }
             Action::UnlockApp => {
                 if let Some(stored) = self.settings.app_lock_hash.clone() {
                     let waker = self.waker.clone();
@@ -12833,6 +12868,7 @@ impl App {
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = None;
         self.apply_theme(ctx);
+        self.apply_content_protection(ctx);
         let user_input = ctx.input(|input| input.events.iter().any(is_user_input));
         if user_input {
             self.app_lock.note_input();
@@ -13900,6 +13936,7 @@ fn allowed_while_locked(action: &Action) -> bool {
         action,
         Action::UnlockApp
             | Action::LockApp
+            | Action::ToggleHideInCaptures
             | Action::ForgotAppPassword(_)
             | Action::UnlinkLockedApp
             | Action::ShowWindow
@@ -19277,6 +19314,52 @@ mod tests {
             &ctx,
         );
         assert!(app.dialog.is_none());
+    }
+
+    /// Toggling hide-in-captures sends `ViewportCommand::ContentProtected`,
+    /// persists in settings, and can be triggered with Ctrl+Shift+H.
+    #[test]
+    fn hide_in_captures_toggles_content_protection_and_shortcut() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::H,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                crate::ui::keys::handle(&mut app, ui.ctx());
+                app.apply_actions(ui.ctx());
+            },
+        );
+        output.textures_delta.clear();
+        assert!(app.settings.hide_in_captures);
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::ContentProtected(true)),
+            "enabling hide-in-captures must send ContentProtected(true)"
+        );
+
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.apply(Action::ToggleHideInCaptures, ui.ctx());
+        });
+        output.textures_delta.clear();
+        assert!(!app.settings.hide_in_captures);
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::ContentProtected(false)),
+            "disabling hide-in-captures must send ContentProtected(false)"
+        );
     }
 
     /// Preview media respects auto_download for photos and stickers, never

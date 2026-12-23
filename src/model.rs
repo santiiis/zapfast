@@ -3762,6 +3762,8 @@ pub enum Action {
     Unlink,
     /// Hides everything behind the app lock, when a password is set.
     LockApp,
+    /// Toggles hiding ZapFast from screen captures, recordings, and shares.
+    ToggleHideInCaptures,
     /// Tries the password typed on the lock screen.
     UnlockApp,
     /// Opens (`true`) or closes the lock screen's question about unlinking.

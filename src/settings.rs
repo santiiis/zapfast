@@ -496,6 +496,10 @@ pub struct Settings {
     /// Notifications name the chat and sender and show the message. Off,
     /// every one says only "New message", as behind the app lock.
     pub notification_content: bool,
+    /// Hide ZapFast windows from screen shares, recordings, and screenshots,
+    /// and redact sender and message text from notifications while active.
+    #[serde(default)]
+    pub hide_in_captures: bool,
     /// Sound for new messages, in one-to-one chats and groups alike.
     pub message_sound: NotificationSound,
     /// Sound for group messages that mention us or reply to one of ours, as
@@ -728,6 +732,7 @@ impl Default for Settings {
             chat_lock_hint_dismissed: false,
             app_lock_hash: None,
             app_lock_after: AutoLock::default(),
+            hide_in_captures: false,
             window_width: None,
             window_height: None,
             window_x: None,

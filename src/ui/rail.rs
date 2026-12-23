@@ -270,7 +270,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         .into_iter()
         .filter(|destination| destination.offered(app))
         .collect();
-        let foot = bottom.len() as f32 * (PLATE + GAP) + GAP + AVATAR + GAP;
+        let shield_extra = if app.settings.hide_in_captures {
+            PLATE + GAP
+        } else {
+            0.0
+        };
+        let foot = bottom.len() as f32 * (PLATE + GAP) + shield_extra + GAP + AVATAR + GAP;
         let top = [
             Destination::Chats,
             Destination::Calls,
@@ -332,6 +337,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             }
             let rest = (ui.available_height() - foot).max(0.0);
             ui.add_space(rest);
+            if app.settings.hide_in_captures {
+                ui.add_space(GAP);
+                capture_shield_button(app, ui, &palette, PLATE);
+            }
             for destination in bottom {
                 ui.add_space(GAP);
                 destination_button(app, ui, &palette, destination, PLATE);
@@ -348,6 +357,36 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     // beside the conversation the rail ends as the list does.
     if hidden {
         widgets::paint_edge_beside(ui, &palette, rect);
+    }
+}
+
+/// Small indicator shown in the rail while ZapFast is hidden from screen captures.
+fn capture_shield_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette, height: f32) {
+    let (cell, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let plate = Rect::from_center_size(cell.center(), Vec2::splat(PLATE));
+    let label = super::keys::label(&crate::i18n::gettext(
+        app.locale,
+        "Hidden from screen captures (Ctrl+Shift+H)",
+    ));
+    let response = ui
+        .interact(
+            plate,
+            ui.make_persistent_id("rail-hide-in-captures"),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(plate) {
+        let fill = if response.hovered() {
+            palette.surface_hover
+        } else {
+            palette.surface
+        };
+        ui.painter()
+            .rect_filled(plate, egui::CornerRadius::same(theme::RADIUS), fill);
+        theme::paint_icon(ui, Icon::EyeOff, plate, 17.0, palette.accent);
+    }
+    if response.on_hover_text(&label).clicked() {
+        app.actions.push(Action::ToggleHideInCaptures);
     }
 }
 

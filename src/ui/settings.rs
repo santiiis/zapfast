@@ -646,6 +646,14 @@ fn sections(app: &App) -> Vec<Section> {
         |settings| &mut settings.send_typing,
     );
     app_lock_rows(app, &mut privacy);
+    privacy.toggle(
+        translated(locale, "Hide in screen captures"),
+        keyed(translated(
+            locale,
+            "Keeps ZapFast out of screen shares, recordings, and screenshots, and hides names and messages in notifications. Ctrl+Shift+H toggles it.",
+        )),
+        |settings| &mut settings.hide_in_captures,
+    );
     privacy.row(
         translated(locale, "Blocked contacts"),
         "",

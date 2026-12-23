@@ -510,7 +510,8 @@ impl App {
             Some(chat) => chat.notification_sound.clone(),
             None => None,
         };
-        let (title, body, picture) = if self.app_lock.is_locked() {
+        let (title, body, picture) = if self.app_lock.is_locked() || self.settings.hide_in_captures
+        {
             // Behind the app lock the desktop learns that a call came, and
             // nothing about who is calling.
             (
@@ -581,7 +582,8 @@ impl App {
         if !self.account().settings.notifications || !eligible {
             return;
         }
-        let (title, body, picture) = if self.app_lock.is_locked() {
+        let (title, body, picture) = if self.app_lock.is_locked() || self.settings.hide_in_captures
+        {
             (
                 "ZapFast".to_owned(),
                 crate::i18n::gettext(self.locale, "Incoming call").into_owned(),

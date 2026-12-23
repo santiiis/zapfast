@@ -115,6 +115,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 Action::LockApp,
             );
         }
+        key(
+            Modifiers::COMMAND | Modifiers::SHIFT,
+            Key::H,
+            Action::ToggleHideInCaptures,
+        );
         key(Modifiers::COMMAND, Key::K, Action::FocusSearch);
         if let Some(next_account) = next_account {
             key(Modifiers::COMMAND | Modifiers::SHIFT, Key::A, next_account);
@@ -1241,6 +1246,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("← / →", "Previous / next item in the media viewer"),
     ("? / Ctrl+/", "Keyboard shortcuts (? when not typing)"),
     ("Ctrl+Shift+L", "Lock ZapFast (with an app lock password)"),
+    ("Ctrl+Shift+H", "Hide ZapFast from screen captures"),
     ("Ctrl+W", "Close the window (ZapFast remains in the tray)"),
     ("Ctrl+Q", "Quit"),
 ];
