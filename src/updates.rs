@@ -11,6 +11,10 @@ pub use fastframe_update::{
 };
 use fastframe_update::{MacConfig, ReqwestTransport, UpdateConfig};
 
+/// Self-updates from upstream `crmne/zapfast` are disabled in this fork so
+/// official releases never overwrite custom features.
+pub const ENABLED: bool = false;
+
 /// ZapFast's releases and the names its installations have had.
 pub const CONFIG: UpdateConfig = UpdateConfig {
     // Cask and bundle names from before the rename. This also accepts
@@ -58,5 +62,6 @@ mod tests {
     #[test]
     fn the_updater_starts_on_github() {
         assert!(updater().unwrap().source().is_github());
+        const { assert!(!ENABLED, "upstream self-updates stay disabled in this fork") };
     }
 }

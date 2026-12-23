@@ -7866,7 +7866,8 @@ impl App {
         self.toasts.retain(|toast| {
             toast.kind == ToastKind::Error || toast.created.elapsed() < INFO_TOAST_LIFETIME
         });
-        if self.settings.check_for_updates
+        if crate::updates::ENABLED
+            && self.settings.check_for_updates
             && !self.backend.is_offline()
             && self
                 .last_update_check
@@ -7916,6 +7917,9 @@ impl App {
     }
 
     fn inspect_update(&mut self) {
+        if !crate::updates::ENABLED {
+            return;
+        }
         if self.update_support.is_none() && !self.update_inspecting {
             self.update_inspecting = true;
             self.backend.send(Command::InspectUpdate);
@@ -7923,7 +7927,8 @@ impl App {
     }
 
     fn maybe_download_update(&mut self) {
-        if !self.settings.check_for_updates
+        if !crate::updates::ENABLED
+            || !self.settings.check_for_updates
             || !self.settings.download_updates_automatically
             || self.update.is_none()
             || !matches!(self.update_download, crate::updates::DownloadState::Idle)
@@ -7937,6 +7942,9 @@ impl App {
     }
 
     fn download_update(&mut self) {
+        if !crate::updates::ENABLED {
+            return;
+        }
         if !matches!(
             self.update_download,
             crate::updates::DownloadState::Idle | crate::updates::DownloadState::Failed(_)
@@ -19379,6 +19387,37 @@ mod tests {
             &ctx,
         );
         assert!(app.dialog.is_none());
+    }
+
+    /// Upstream update checks and downloads stay disabled so official releases
+    /// never overwrite this custom edition.
+    #[test]
+    fn updates_are_disabled_in_santis_edition() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.settings.check_for_updates = true;
+        app.settings.download_updates_automatically = true;
+        app.update = Some(crate::updates::Release {
+            version: "99.0.0".into(),
+            url: "https://example.invalid/release".into(),
+            published_at: None,
+        });
+        app.update_support = Some(Ok(crate::updates::Installation {
+            kind: crate::updates::Kind::Portable,
+            executable: PathBuf::from("zapfast.exe"),
+        }));
+        app.maybe_download_update();
+        app.download_update();
+        app.inspect_update();
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            !sent.iter().any(|cmd| matches!(
+                cmd,
+                Command::CheckForUpdates | Command::InspectUpdate | Command::DownloadUpdate { .. }
+            )),
+            "no update commands should be sent: {sent:?}"
+        );
     }
 
     /// Marking a chat "Reply later" stays local to this computer (no backend

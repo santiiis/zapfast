@@ -9546,6 +9546,9 @@ impl Worker {
                 self.emit(Event::InviteJoined { code, result });
             }
             Command::InspectUpdate => {
+                if !crate::updates::ENABLED {
+                    return;
+                }
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
@@ -9559,6 +9562,9 @@ impl Worker {
                 });
             }
             Command::DownloadUpdate { release, source } => {
+                if !crate::updates::ENABLED {
+                    return;
+                }
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
@@ -9592,6 +9598,9 @@ impl Worker {
                 });
             }
             Command::CheckForUpdates => {
+                if !crate::updates::ENABLED {
+                    return;
+                }
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
