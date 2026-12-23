@@ -3213,6 +3213,11 @@ pub enum Action {
         message: String,
         path: PathBuf,
     },
+    /// Plays or pauses a staged video inside the attachment send preview.
+    PlayStagedVideo {
+        id: crate::app::AttachmentId,
+        path: PathBuf,
+    },
     /// Plays a video in the chat preview once its download finishes.
     PlayPreviewVideoWhenDownloaded {
         chat: ChatId,

@@ -733,6 +733,8 @@ pub struct App {
     video_preview: Option<(ChatId, String)>,
     /// Preview video waiting for its manual download to finish.
     preview_video_wanted: Option<(ChatId, String)>,
+    /// Staged attachment video playing inside the send-preview modal.
+    video_staged: Option<AttachmentId>,
     /// The replied message the keys asked to go to while it was not loaded:
     /// the list moves to it once history brings it, and stays put until then.
     pending_follow: Option<PendingFollow>,
@@ -1183,6 +1185,11 @@ pub enum Pending {
 /// in when the work started.
 pub type AttachmentId = u64;
 
+/// Key used in [`crate::video::Player`] while previewing a staged video before sending.
+pub(crate) fn staged_video_key(id: AttachmentId) -> String {
+    format!("staged-video-{id}")
+}
+
 /// One attachment in the strip, with the identity it keeps while it is staged.
 pub struct Staged {
     pub id: AttachmentId,
@@ -1227,8 +1234,8 @@ impl App {
         }
     }
 
-    /// Whether exactly one staged photo can be sent with WhatsApp's view-once
-    /// restriction. Documents and batches cannot carry this option.
+    /// Whether exactly one staged photo or video can be sent with WhatsApp's
+    /// view-once restriction. Documents and batches cannot carry this option.
     pub(crate) fn pending_supports_view_once(&self) -> bool {
         matches!(
             self.pending.as_slice(),
@@ -1239,7 +1246,16 @@ impl App {
         ) || matches!(
             self.pending.as_slice(),
             [Staged { item: Pending::File(path), .. }]
-                if Pending::is_view_once_photo_file(path)
+                if Pending::is_view_once_media_file(path)
+        )
+    }
+
+    /// Whether the single staged attachment is a supported video file.
+    pub(crate) fn pending_is_video(&self) -> bool {
+        matches!(
+            self.pending.as_slice(),
+            [Staged { item: Pending::File(path), .. }]
+                if Pending::is_video_file(path)
         )
     }
 
@@ -1302,6 +1318,20 @@ impl Pending {
         mime_guess2::from_path(path)
             .first_raw()
             .is_some_and(|mime| matches!(mime, "image/jpeg" | "image/png" | "image/webp"))
+    }
+
+    /// Whether this file is a WhatsApp-supported video (MP4) sent as a video
+    /// message rather than a generic document.
+    pub fn is_video_file(path: &std::path::Path) -> bool {
+        mime_guess2::from_path(path)
+            .first_raw()
+            .is_some_and(|mime| mime == "video/mp4")
+    }
+
+    /// Whether this file can be sent with WhatsApp's view-once restriction
+    /// (supported photos and MP4 videos).
+    pub fn is_view_once_media_file(path: &std::path::Path) -> bool {
+        Self::is_view_once_photo_file(path) || Self::is_video_file(path)
     }
 }
 
@@ -1798,6 +1828,7 @@ impl App {
             video_wanted: None,
             video_preview: None,
             preview_video_wanted: None,
+            video_staged: None,
             pending_follow: None,
             voice_chat: None,
             voice_clip_chat: None,
@@ -2203,6 +2234,7 @@ impl App {
         self.video_wanted = None;
         self.video_preview = None;
         self.preview_video_wanted = None;
+        self.video_staged = None;
         self.motion_playing = None;
         self.voice_chat = None;
         self.voice_clip_chat = None;
@@ -9752,6 +9784,7 @@ impl App {
                 message,
                 path,
             } => self.play_preview_video(chat, message, path),
+            Action::PlayStagedVideo { id, path } => self.play_staged_video(id, path),
             Action::PlayPreviewVideoWhenDownloaded { chat, message } => {
                 self.preview_video_wanted = Some((chat, message));
             }
@@ -12222,12 +12255,20 @@ impl App {
             self.dialog.as_ref() == Some(&Dialog::ChatPreview(chat.clone()))
                 && self.video.message() == Some(id.as_str())
         });
+        let staged_video = self.video_staged.is_some_and(|id| {
+            self.pending.iter().any(|item| item.id == id)
+                && self.video.message() == Some(staged_video_key(id).as_str())
+        });
         if self.video_preview.is_some() && !preview_video {
             self.stop_preview_video();
+        }
+        if self.video_staged.is_some() && !staged_video {
+            self.stop_staged_video();
         }
         if self.video.message().is_some()
             && !status_video
             && !preview_video
+            && !staged_video
             && self.video_chat != self.open_chat
         {
             self.video.stop();
@@ -12248,9 +12289,9 @@ impl App {
         self.video
             .set_expanded(self.image_preview.is_some() || status_video);
         if let Some(crate::video::Notice::Unsupported(path)) = self.video.poll(ctx) {
-            if self.video_preview.take().is_some() {
-                // Inside the chat preview, an unsupported clip falls back to
-                // its thumbnail without launching an external player.
+            if self.video_preview.take().is_some() || self.video_staged.take().is_some() {
+                // Inside the chat or attachment preview, an unsupported clip
+                // falls back to its thumbnail without launching an external player.
                 return;
             }
             self.toast(crate::i18n::gettext(
@@ -12259,6 +12300,31 @@ impl App {
             ));
             self.actions.push(Action::OpenFile(path));
         }
+    }
+
+    fn stop_staged_video(&mut self) {
+        if let Some(id) = self.video_staged.take()
+            && self.video.message() == Some(staged_video_key(id).as_str())
+        {
+            self.video.stop();
+        }
+    }
+
+    /// Plays or pauses a staged video inside the attachment send preview.
+    fn play_staged_video(&mut self, id: AttachmentId, path: PathBuf) {
+        if !self.pending.iter().any(|item| item.id == id) {
+            return;
+        }
+        self.player.stop();
+        self.voice_chat = None;
+        self.voice_wanted = None;
+        self.cancel_sticker_sound();
+        self.video.set_expanded(false);
+        self.video.toggle(&staged_video_key(id), &path);
+        self.video_staged = Some(id);
+        self.video_chat = None;
+        self.video_status = None;
+        self.video_preview = None;
     }
 
     fn stop_preview_video(&mut self) {
@@ -19387,6 +19453,46 @@ mod tests {
             &ctx,
         );
         assert!(app.dialog.is_none());
+    }
+
+    /// Staging an MP4 file classifies it as a video (not a document) and enables
+    /// the view-once toggle; documents, unsupported containers, and batches do not.
+    #[test]
+    fn mp4_video_staging_supports_view_once_toggle() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.open_chat = Some("1@s.whatsapp.net".into());
+
+        // Single MP4 file: recognized as video, supports view-once.
+        assert!(Pending::is_video_file(std::path::Path::new("clip.mp4")));
+        assert!(Pending::is_video_file(std::path::Path::new("CLIP.MP4")));
+        assert!(!Pending::is_video_file(std::path::Path::new("report.pdf")));
+        assert!(!Pending::is_video_file(std::path::Path::new("photo.png")));
+
+        app.stage(Pending::File(PathBuf::from("clip.mp4")));
+        assert!(app.pending_is_video());
+        assert!(app.pending_supports_view_once());
+        app.apply(Action::SetPendingViewOnce(true), &ctx);
+        assert!(app.pending_view_once);
+
+        // Adding a second file disables view-once support (batches cannot be view-once).
+        app.stage(Pending::File(PathBuf::from("second.mp4")));
+        assert!(!app.pending_supports_view_once());
+
+        // Sending as explicit Document does not support view-once.
+        app.pending.clear();
+        app.pending_view_once = false;
+        app.stage(Pending::Document(PathBuf::from("clip.mp4")));
+        assert!(!app.pending_is_video());
+        assert!(!app.pending_supports_view_once());
+        app.apply(Action::SetPendingViewOnce(true), &ctx);
+        assert!(!app.pending_view_once);
+
+        // Unsupported container (.mkv) does not enable view-once, still sendable.
+        app.pending.clear();
+        app.stage(Pending::File(PathBuf::from("clip.mkv")));
+        assert!(!app.pending_is_video());
+        assert!(!app.pending_supports_view_once());
     }
 
     /// Upstream update checks and downloads stay disabled so official releases

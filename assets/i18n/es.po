@@ -4152,6 +4152,14 @@ msgstr "Quitar de responder después"
 msgid "No chats to reply to later"
 msgstr "No hay chats para responder después"
 
+#: src/ui/conversation.rs
+msgid "The recipient can open this video only once, on their phone."
+msgstr "La persona destinataria solo podrá abrir este video una vez en su teléfono."
+
+#: src/ui/attachment_preview.rs
+msgid "Preview unavailable — will still send normally"
+msgstr "Vista previa no disponible — se enviará normalmente"
+
 #~ msgid "Back to the chats"
 #~ msgstr "Volver a los chats"
 

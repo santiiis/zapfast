@@ -15557,10 +15557,18 @@ fn view_once_button(app: &App, ui: &mut egui::Ui) -> egui::Response {
         };
         theme::paint_icon(ui, Icon::ViewOnce, rect, 24.0, color);
     }
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(crate::i18n::gettext(
+    let tip = if app.pending_is_video() {
+        crate::i18n::gettext(
+            app.locale,
+            "The recipient can open this video only once, on their phone.",
+        )
+    } else {
+        crate::i18n::gettext(
             app.locale,
             "The recipient can open this photo only once, on their phone.",
-        ))
+        )
+    };
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tip)
 }

@@ -1462,8 +1462,8 @@ fn preview_video_box(
         }
     }
 
-    let mut mute_clicked = false;
-    if active {
+    let mut controls_used = false;
+    if let Some(st) = &status {
         let mute_rect = Rect::from_min_size(
             pos2(rect.right() - 28.0, rect.top() + 4.0),
             egui::Vec2::splat(24.0),
@@ -1495,12 +1495,65 @@ fn preview_video_box(
             );
         }
         if mute_response.clicked() {
-            mute_clicked = true;
+            controls_used = true;
             app.actions.push(Action::ToggleVideoSound);
+        }
+
+        // Bottom seek bar for scrubbing forward/backward while active.
+        let bar_rect = Rect::from_min_max(
+            pos2(rect.left() + 6.0, (rect.bottom() - 22.0).max(rect.top())),
+            pos2(rect.right() - 6.0, rect.bottom() - 4.0),
+        );
+        if bar_rect.width() >= 48.0 {
+            let seek_response = ui
+                .interact(
+                    bar_rect,
+                    ui.make_persistent_id(("preview-video-seek", chat_id, message_id)),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let line = Rect::from_min_max(
+                pos2(bar_rect.left() + 6.0, bar_rect.center().y - 1.5),
+                pos2(bar_rect.right() - 6.0, bar_rect.center().y + 1.5),
+            );
+            let pointed = seek_response
+                .interact_pointer_pos()
+                .filter(|_| line.width() > 0.0)
+                .map(|p| ((p.x - line.left()) / line.width()).clamp(0.0, 1.0));
+            let fraction = if seek_response.dragged() {
+                pointed.unwrap_or_else(|| st.fraction())
+            } else {
+                st.fraction()
+            };
+            if ui.is_rect_visible(bar_rect) {
+                let accent = app.palette.accent;
+                ui.painter()
+                    .rect_filled(bar_rect, 4.0, egui::Color32::from_black_alpha(140));
+                ui.painter()
+                    .rect_filled(line, 1.5, egui::Color32::from_white_alpha(95));
+                let played = pos2(line.left() + fraction * line.width(), line.center().y);
+                ui.painter().rect_filled(
+                    Rect::from_min_max(line.min, pos2(played.x, line.bottom())),
+                    1.5,
+                    accent,
+                );
+                ui.painter().circle_filled(played, 4.5, accent);
+            }
+            if seek_response.clicked() || seek_response.dragged() || seek_response.drag_stopped() {
+                controls_used = true;
+            }
+            if (seek_response.clicked() || seek_response.drag_stopped())
+                && let Some(fraction) = pointed
+            {
+                app.actions.push(Action::SeekVideo {
+                    message: message_id.to_owned(),
+                    fraction,
+                });
+            }
         }
     }
 
-    if !mute_clicked
+    if !controls_used
         && response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()

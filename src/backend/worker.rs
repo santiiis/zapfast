@@ -13015,7 +13015,7 @@ impl Worker {
                 || paths.len() != 1
                 || !paths
                     .first()
-                    .is_some_and(|path| crate::app::Pending::is_view_once_photo_file(path)))
+                    .is_some_and(|path| crate::app::Pending::is_view_once_media_file(path)))
         {
             self.refuse(
                 chat,
@@ -13104,7 +13104,7 @@ impl Worker {
                         .await?
                     };
                     if view_once {
-                        mark_view_once_photo(&mut prepared)?;
+                        mark_view_once(&mut prepared)?;
                     }
                     if uploading.cancelled() {
                         return Err(UPLOAD_CANCELLED.to_owned());
@@ -13219,7 +13219,7 @@ impl Worker {
                 )
                 .await?;
                 if view_once {
-                    mark_view_once_photo(&mut prepared)?;
+                    mark_view_once(&mut prepared)?;
                 }
                 if uploading.cancelled() {
                     return Err(UPLOAD_CANCELLED.to_owned());
@@ -15827,26 +15827,38 @@ fn add_mentions(message: &mut wa::Message, mentions: &[String]) {
     message.set_context_info(context);
 }
 
-/// Marks a prepared photo for WhatsApp's view-once send path. The protocol
-/// library recognizes this field when it builds the outgoing stanza metadata.
-fn mark_view_once_photo(prepared: &mut Prepared) -> Result<(), String> {
-    if !matches!(&prepared.content, Content::Image { .. }) {
-        return Err("View once is only available for photos".to_owned());
+/// Marks a prepared photo or video for WhatsApp's view-once send path. The
+/// protocol library recognizes `view_once` on both `ImageMessage` and
+/// `VideoMessage` when it builds the outgoing stanza metadata.
+fn mark_view_once(prepared: &mut Prepared) -> Result<(), String> {
+    match &prepared.content {
+        Content::Image { .. } => {
+            let Some(image) = prepared.message.image_message.as_option_mut() else {
+                return Err("View once is only available for photos and videos".to_owned());
+            };
+            image.view_once = Some(true);
+            Ok(())
+        }
+        Content::Video { .. } => {
+            let Some(video) = prepared.message.video_message.as_option_mut() else {
+                return Err("View once is only available for photos and videos".to_owned());
+            };
+            video.view_once = Some(true);
+            Ok(())
+        }
+        _ => Err("View once is only available for photos and videos".to_owned()),
     }
-    let Some(image) = prepared.message.image_message.as_option_mut() else {
-        return Err("View once is only available for photos".to_owned());
-    };
-    image.view_once = Some(true);
-    Ok(())
 }
 
-/// Keeps the outgoing photo's thumbnail on the wire, but out of its local archive.
-/// Prepared attachments carry their photo directly in `image_message`.
+/// Keeps the outgoing media's thumbnail on the wire, but out of its local archive.
 fn attachment_archive_raw(message: &wa::Message) -> Vec<u8> {
     if message.is_view_once() {
         let mut archived = message.clone();
         if let Some(image) = archived.image_message.as_option_mut() {
             image.jpeg_thumbnail = None;
+        }
+        if let Some(video) = archived.video_message.as_option_mut() {
+            video.jpeg_thumbnail = None;
         }
         archived.encode_to_vec()
     } else {
@@ -15885,8 +15897,13 @@ pub(super) async fn file_outbound(
     let mut content = prepared.content;
     let thumbnail = if prepared.message.is_view_once() {
         let once = crate::model::OnceMedia::of(&content)
-            .filter(|kind| *kind == crate::model::OnceMedia::Photo)
-            .ok_or_else(|| "View once is only available for photos".to_owned())?;
+            .filter(|kind| {
+                matches!(
+                    kind,
+                    crate::model::OnceMedia::Photo | crate::model::OnceMedia::Video
+                )
+            })
+            .ok_or_else(|| "View once is only available for photos and videos".to_owned())?;
         content = Content::PhoneOnly {
             view_once: true,
             live_location: false,
@@ -20405,7 +20422,7 @@ mod tests {
                 file_name: None,
             };
             if view_once {
-                mark_view_once_photo(&mut prepared).unwrap();
+                mark_view_once(&mut prepared).unwrap();
             }
             let (row, raw) = quoted_outbound(
                 &client,
@@ -27110,6 +27127,54 @@ mod receipt_tests {
         }
     }
 
+    #[test]
+    fn mark_view_once_marks_video_and_strips_archived_thumbnail() {
+        let mut video = wa::message::VideoMessage::default();
+        video.jpeg_thumbnail = Some(vec![1, 2, 3]);
+        let mut message = wa::Message::default();
+        message.video_message = MessageField::some(video);
+        let mut prepared = Prepared {
+            message,
+            content: Content::Video {
+                caption: None,
+                media: media(
+                    Some(&"video/mp4".to_owned()),
+                    Some(42),
+                    Some(640),
+                    Some(360),
+                ),
+                seconds: Some(5),
+                gif: false,
+                note: false,
+            },
+            thumbnail: Some(vec![1, 2, 3]),
+            bytes: vec![0; 42],
+            mime: "video/mp4".to_owned(),
+            file_name: Some("clip.mp4".to_owned()),
+        };
+        mark_view_once(&mut prepared).unwrap();
+        assert!(prepared.message.is_view_once());
+        assert_eq!(
+            prepared
+                .message
+                .video_message
+                .as_option()
+                .and_then(|v| v.view_once),
+            Some(true)
+        );
+        let archived =
+            wa::Message::decode_from_slice(&attachment_archive_raw(&prepared.message)).unwrap();
+        assert!(archived.is_view_once());
+        assert!(
+            archived
+                .video_message
+                .as_option()
+                .and_then(|v| v.jpeg_thumbnail.as_ref())
+                .is_none(),
+            "archived view-once video strips thumbnail"
+        );
+    }
+
     #[tokio::test]
     async fn view_once_file_refusals_preserve_the_choice_without_falling_back_to_normal_media() {
         let (mut worker, events, _commands, _wa) = worker();
@@ -27125,8 +27190,14 @@ mod receipt_tests {
                 false,
                 Refusal::UnsupportedViewOnce,
             ),
+            (vec![PathBuf::from("clip.mp4")], false, Refusal::Offline),
             (
                 vec![PathBuf::from("clip.mp4")],
+                true,
+                Refusal::UnsupportedViewOnce,
+            ),
+            (
+                vec![PathBuf::from("clip.mkv")],
                 false,
                 Refusal::UnsupportedViewOnce,
             ),

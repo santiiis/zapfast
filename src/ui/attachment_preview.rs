@@ -247,6 +247,26 @@ fn tile(
             .fit_to_exact_size(rect.size() - Vec2::splat(8.0))
             .corner_radius(4.0)
             .paint_at(ui, rect.shrink(4.0));
+    } else if let Pending::File(path) = &item.item
+        && Pending::is_video_file(path)
+    {
+        if let Some(texture) = video_poster_texture(ui.ctx(), path) {
+            let inner = rect.shrink(4.0);
+            let fit = super::conversation::fit_within(texture.resolution_vec2(), inner);
+            super::conversation::paint_texture(
+                ui,
+                fit,
+                texture.id(),
+                Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                4.0,
+            );
+            let disc = Rect::from_center_size(rect.center(), Vec2::splat(20.0));
+            ui.painter()
+                .circle_filled(disc.center(), 10.0, egui::Color32::from_black_alpha(150));
+            theme::paint_icon(ui, Icon::Play, disc, 10.0, egui::Color32::WHITE);
+        } else {
+            theme::paint_icon(ui, Icon::Video, rect, 24.0, palette.secondary);
+        }
     } else {
         theme::paint_icon(ui, Icon::FileText, rect, 24.0, palette.secondary);
     }
@@ -332,7 +352,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     });
     let rect = ui.available_rect_before_wrap().shrink(20.0);
+    let mut video_action: Option<Action> = None;
     if rect.is_positive() {
+        let video_path = match &item.item {
+            Pending::File(path) if Pending::is_video_file(path) => Some(path.clone()),
+            _ => None,
+        };
         if let Some(image) = image(ui, item) {
             if let Ok(egui::load::TexturePoll::Ready { texture }) =
                 image.load_for_size(ui.ctx(), rect.size())
@@ -344,6 +369,248 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 );
             } else {
                 image.max_size(rect.size()).paint_at(ui, rect);
+            }
+        } else if let Some(path) = video_path {
+            let probe = video_info(ui.ctx(), &path);
+            let size_bytes = file_size(ui.ctx(), &path);
+            let footer_h = 44.0;
+            let stage_rect = Rect::from_min_max(
+                rect.min,
+                egui::pos2(
+                    rect.right(),
+                    (rect.bottom() - footer_h).max(rect.top() + 80.0),
+                ),
+            );
+            let key = crate::app::staged_video_key(target);
+            let status = app.video.status(&key);
+            let active = status.is_some();
+            let playing = status
+                .as_ref()
+                .is_some_and(|st| st.state == crate::video::State::Playing);
+            let muted = app.video.muted();
+            let poster_tex = video_poster_texture(ui.ctx(), &path);
+
+            let has_visual =
+                status.as_ref().and_then(|st| st.frame.as_ref()).is_some() || poster_tex.is_some();
+
+            if has_visual {
+                let aspect = status
+                    .as_ref()
+                    .and_then(|st| st.frame.as_ref())
+                    .map(|f| f.resolution_vec2())
+                    .or_else(|| poster_tex.as_ref().map(|t| t.resolution_vec2()))
+                    .unwrap_or(vec2(16.0, 9.0));
+                let media_rect = super::conversation::fit_within(aspect, stage_rect);
+                if active {
+                    app.video.saw(&key);
+                }
+                ui.painter()
+                    .rect_filled(media_rect, 8.0, egui::Color32::BLACK);
+                if let Some(frame) = status.as_ref().and_then(|st| st.frame.as_ref()) {
+                    super::conversation::paint_texture(
+                        ui,
+                        super::conversation::fit_within(frame.resolution_vec2(), media_rect),
+                        frame.id(),
+                        Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                        8.0,
+                    );
+                } else if let Some(poster) = &poster_tex {
+                    super::conversation::paint_texture(
+                        ui,
+                        media_rect,
+                        poster.id(),
+                        Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                        8.0,
+                    );
+                }
+
+                let response = ui
+                    .interact(
+                        media_rect,
+                        ui.scope_id().with(("staged-video-stage", target)),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+                if !playing {
+                    ui.painter()
+                        .rect_filled(media_rect, 8.0, egui::Color32::from_black_alpha(48));
+                    let disc = Rect::from_center_size(media_rect.center(), Vec2::splat(52.0));
+                    ui.painter().circle_filled(
+                        disc.center(),
+                        26.0,
+                        egui::Color32::from_black_alpha(150),
+                    );
+                    theme::paint_icon(ui, Icon::Play, disc, 22.0, egui::Color32::WHITE);
+                }
+
+                if !active
+                    && let Some(info) = probe.as_ref().and_then(Option::as_ref)
+                    && info.seconds > 0
+                {
+                    let dur = crate::util::duration(info.seconds);
+                    let galley =
+                        ui.painter()
+                            .layout_no_wrap(dur, theme::medium(12.0), egui::Color32::WHITE);
+                    let pill = Rect::from_min_size(
+                        egui::pos2(
+                            media_rect.left() + 8.0,
+                            media_rect.bottom() - galley.size().y - 12.0,
+                        ),
+                        galley.size() + vec2(12.0, 4.0),
+                    );
+                    ui.painter()
+                        .rect_filled(pill, 4.0, egui::Color32::from_black_alpha(160));
+                    ui.painter()
+                        .galley(pill.min + vec2(6.0, 2.0), galley, egui::Color32::WHITE);
+                }
+
+                let mut controls_used = false;
+                if let Some(st) = &status {
+                    let mute_rect = Rect::from_min_size(
+                        egui::pos2(media_rect.right() - 36.0, media_rect.top() + 8.0),
+                        Vec2::splat(28.0),
+                    );
+                    let mute_response = ui
+                        .interact(
+                            mute_rect,
+                            ui.scope_id().with(("staged-video-mute", target)),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(if muted {
+                            crate::i18n::gettext(app.locale, "Unmute")
+                        } else {
+                            crate::i18n::gettext(app.locale, "Mute")
+                        });
+                    ui.painter().circle_filled(
+                        mute_rect.center(),
+                        14.0,
+                        egui::Color32::from_black_alpha(150),
+                    );
+                    theme::paint_icon(
+                        ui,
+                        if muted { Icon::VolumeX } else { Icon::Volume2 },
+                        mute_rect,
+                        15.0,
+                        egui::Color32::WHITE,
+                    );
+                    if mute_response.clicked() {
+                        controls_used = true;
+                        video_action = Some(Action::ToggleVideoSound);
+                    }
+
+                    // Bottom seek bar for scrubbing forward/backward while active.
+                    let bar_rect = Rect::from_min_max(
+                        egui::pos2(
+                            media_rect.left() + 8.0,
+                            (media_rect.bottom() - 26.0).max(media_rect.top()),
+                        ),
+                        egui::pos2(media_rect.right() - 8.0, media_rect.bottom() - 6.0),
+                    );
+                    if bar_rect.width() >= 64.0 {
+                        let seek_response = ui
+                            .interact(
+                                bar_rect,
+                                ui.scope_id().with(("staged-video-seek", target)),
+                                Sense::click_and_drag(),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let line = Rect::from_min_max(
+                            egui::pos2(bar_rect.left() + 8.0, bar_rect.center().y - 1.5),
+                            egui::pos2(bar_rect.right() - 8.0, bar_rect.center().y + 1.5),
+                        );
+                        let pointed = seek_response
+                            .interact_pointer_pos()
+                            .filter(|_| line.width() > 0.0)
+                            .map(|p| ((p.x - line.left()) / line.width()).clamp(0.0, 1.0));
+                        let fraction = if seek_response.dragged() {
+                            pointed.unwrap_or_else(|| st.fraction())
+                        } else {
+                            st.fraction()
+                        };
+                        ui.painter().rect_filled(
+                            bar_rect,
+                            5.0,
+                            egui::Color32::from_black_alpha(150),
+                        );
+                        ui.painter()
+                            .rect_filled(line, 1.5, egui::Color32::from_white_alpha(95));
+                        let played =
+                            egui::pos2(line.left() + fraction * line.width(), line.center().y);
+                        ui.painter().rect_filled(
+                            Rect::from_min_max(line.min, egui::pos2(played.x, line.bottom())),
+                            1.5,
+                            palette.accent,
+                        );
+                        ui.painter().circle_filled(played, 5.0, palette.accent);
+                        if seek_response.clicked()
+                            || seek_response.dragged()
+                            || seek_response.drag_stopped()
+                        {
+                            controls_used = true;
+                        }
+                        if (seek_response.clicked() || seek_response.drag_stopped())
+                            && let Some(fraction) = pointed
+                        {
+                            video_action = Some(Action::SeekVideo {
+                                message: key.clone(),
+                                fraction,
+                            });
+                        }
+                    }
+                }
+
+                if !controls_used && response.clicked() {
+                    video_action = Some(Action::PlayStagedVideo {
+                        id: target,
+                        path: path.clone(),
+                    });
+                }
+
+                let footer_rect = Rect::from_min_max(
+                    egui::pos2(rect.left(), stage_rect.bottom() + 6.0),
+                    rect.max,
+                );
+                let mut footer = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(footer_rect)
+                        .layout(Layout::top_down(Align::Center)),
+                );
+                let meta = match size_bytes {
+                    Some(bytes) => format!("{name} · {}", crate::util::bytes(bytes)),
+                    None => name,
+                };
+                footer.label(
+                    egui::RichText::new(meta)
+                        .size(12.5)
+                        .color(palette.secondary),
+                );
+            } else if probe.is_none() {
+                theme::paint_spinner(ui, stage_rect, 24.0, palette.secondary);
+            } else {
+                let mut body = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect)
+                        .layout(Layout::top_down(Align::Center)),
+                );
+                body.add_space((rect.height() / 2.0 - 75.0).max(0.0));
+                let (icon, _) = body.allocate_exact_size(Vec2::splat(64.0), Sense::hover());
+                theme::paint_icon(&body, Icon::Video, icon, 54.0, palette.secondary);
+                body.add(egui::Label::new(egui::RichText::new(name).color(palette.text)).wrap());
+                if let Some(size) = size_bytes {
+                    body.label(
+                        egui::RichText::new(crate::util::bytes(size)).color(palette.secondary),
+                    );
+                }
+                body.label(
+                    egui::RichText::new(crate::i18n::gettext(
+                        app.locale,
+                        "Preview unavailable — will still send normally",
+                    ))
+                    .size(12.0)
+                    .color(palette.secondary),
+                );
             }
         } else if matches!(item.item, Pending::Picture { .. }) {
             theme::paint_spinner(ui, rect, 24.0, palette.secondary);
@@ -365,6 +632,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 body.label(egui::RichText::new(crate::util::bytes(size)).color(palette.secondary));
             }
         }
+    }
+    if let Some(action) = video_action {
+        app.actions.push(action);
     }
     if edit {
         app.actions.push(Action::EditPicture(target));
@@ -406,4 +676,74 @@ fn file_size(ctx: &egui::Context, path: &std::path::Path) -> Option<u64> {
             ctx.request_repaint();
         });
     None
+}
+
+/// Decoded poster frame and duration of a staged MP4 video.
+#[derive(Clone)]
+struct StagedVideoInfo {
+    picture: Option<std::sync::Arc<egui::ColorImage>>,
+    seconds: u32,
+}
+
+#[derive(Clone)]
+struct VideoProbe {
+    result: std::sync::Arc<std::sync::OnceLock<Option<StagedVideoInfo>>>,
+}
+
+/// Probes a staged MP4 off the UI thread; returns `None` while still reading,
+/// `Some(None)` if decoding failed, or `Some(Some(info))` on success.
+fn video_info(ctx: &egui::Context, path: &std::path::Path) -> Option<Option<StagedVideoInfo>> {
+    let key = egui::Id::unique(("attachment-video-probe", path));
+    if let Some(probe) = ctx.data(|data| data.get_temp::<VideoProbe>(key)) {
+        return probe.result.get().cloned();
+    }
+    let result = std::sync::Arc::new(std::sync::OnceLock::new());
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            key,
+            VideoProbe {
+                result: result.clone(),
+            },
+        )
+    });
+    let path = path.to_owned();
+    let ctx = ctx.clone();
+    let _ = std::thread::Builder::new()
+        .name("attachment-video-probe".into())
+        .spawn(move || {
+            let parsed = std::fs::read(&path).ok().and_then(|bytes| {
+                let poster = crate::animation::poster(&bytes)?;
+                let picture = poster.picture.map(|rgb| {
+                    let size = [rgb.width() as usize, rgb.height() as usize];
+                    std::sync::Arc::new(egui::ColorImage::from_rgb(size, rgb.as_raw()))
+                });
+                Some(StagedVideoInfo {
+                    picture,
+                    seconds: poster.seconds,
+                })
+            });
+            let _ = result.set(parsed);
+            ctx.request_repaint();
+        });
+    None
+}
+
+/// Uploads and caches the poster texture for a staged MP4 video once ready.
+fn video_poster_texture(
+    ctx: &egui::Context,
+    path: &std::path::Path,
+) -> Option<egui::TextureHandle> {
+    let tex_key = egui::Id::unique(("attachment-video-poster", path));
+    if let Some(handle) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(tex_key)) {
+        return Some(handle);
+    }
+    let info = video_info(ctx, path)??;
+    let image = info.picture?;
+    let handle = ctx.load_texture(
+        format!("staged-video-poster-{}", path.display()),
+        image,
+        egui::TextureOptions::LINEAR,
+    );
+    ctx.data_mut(|data| data.insert_temp(tex_key, handle.clone()));
+    Some(handle)
 }
