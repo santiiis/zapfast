@@ -1165,16 +1165,367 @@ fn selected_message_count(locale: crate::i18n::Locale, count: usize) -> String {
 /// How many of a chat's latest messages its preview shows.
 pub(crate) const CHAT_PREVIEW_MESSAGES: usize = 20;
 
-/// One message as the chat preview draws it: plain text only, so a photo,
-/// voice message or sticker is its label and nothing is downloaded or played.
+/// Media carried by a preview row, if it should render a thumbnail or inline
+/// video instead of a plain text label. View-once messages are `PhoneOnly` and
+/// never reach this enum.
+enum PreviewMedia {
+    Photo {
+        path: Option<std::path::PathBuf>,
+        thumbnail: Option<Vec<u8>>,
+        width: Option<u32>,
+        height: Option<u32>,
+        caption: Option<String>,
+        idle: bool,
+    },
+    Sticker {
+        path: Option<std::path::PathBuf>,
+        thumbnail: Option<Vec<u8>>,
+        width: Option<u32>,
+        height: Option<u32>,
+        animated: bool,
+        idle: bool,
+    },
+    Video {
+        path: Option<std::path::PathBuf>,
+        thumbnail: Option<Vec<u8>>,
+        width: Option<u32>,
+        height: Option<u32>,
+        caption: Option<String>,
+        downloading: bool,
+        can_download: bool,
+    },
+}
+
+/// One message as the chat preview draws it.
 struct PreviewRow {
     id: String,
     from_me: bool,
     sender_id: String,
     sender: Option<String>,
     text: String,
+    media: Option<PreviewMedia>,
     time: String,
     timestamp: i64,
+}
+
+/// Fits `(width, height)` inside `(max_width, max_height)` without distortion.
+fn preview_fit(
+    width: f32,
+    height: f32,
+    max_width: f32,
+    max_height: f32,
+    fallback: (f32, f32),
+) -> egui::Vec2 {
+    let (w, h) = if width > 0.0 && height > 0.0 {
+        (width, height)
+    } else {
+        fallback
+    };
+    let scale = (max_width / w).min(max_height / h).max(0.0);
+    vec2((w * scale).max(1.0), (h * scale).max(1.0))
+}
+
+/// Paints text with the timestamp tucked beside its last line when it fits,
+/// or right-aligned on the line below.
+fn preview_text_with_time(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    text: &str,
+    time: &str,
+    inner_max: f32,
+    min_width: f32,
+) {
+    let text_line =
+        super::widgets::line(ui, text, theme::regular(13.5), palette.text, inner_max, 8);
+    let time_galley =
+        ui.painter()
+            .layout_no_wrap(time.to_owned(), theme::regular(11.0), palette.secondary);
+    let time_gap = 8.0;
+    let last_row_width = text_line
+        .galley
+        .rows
+        .last()
+        .map_or(0.0, |r| r.rect().width());
+    let inline_time = last_row_width + time_gap + time_galley.size().x <= inner_max;
+    let (width, height) = if inline_time {
+        (
+            text_line
+                .size()
+                .x
+                .max(last_row_width + time_gap + time_galley.size().x)
+                .max(min_width),
+            text_line.size().y.max(time_galley.size().y),
+        )
+    } else {
+        (
+            text_line.size().x.max(time_galley.size().x).max(min_width),
+            text_line.size().y + 2.0 + time_galley.size().y,
+        )
+    };
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        text_line.paint(ui, rect.min, palette.text);
+        ui.painter().galley(
+            pos2(
+                rect.right() - time_galley.size().x,
+                rect.bottom() - time_galley.size().y,
+            ),
+            time_galley,
+            palette.secondary,
+        );
+    }
+}
+
+/// Paints a right-aligned timestamp under media without a caption.
+fn preview_time_footer(ui: &mut egui::Ui, palette: &theme::Palette, time: &str, min_width: f32) {
+    let time_galley =
+        ui.painter()
+            .layout_no_wrap(time.to_owned(), theme::regular(11.0), palette.secondary);
+    let width = time_galley.size().x.max(min_width);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, time_galley.size().y), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().galley(
+            pos2(rect.right() - time_galley.size().x, rect.min.y),
+            time_galley,
+            palette.secondary,
+        );
+    }
+}
+
+/// Draws a preview photo or sticker thumbnail, returning the width taken when
+/// a visual was drawn or `None` to fall back to the plain label.
+#[allow(clippy::too_many_arguments)]
+fn preview_image_box(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    chat_id: &str,
+    message_id: &str,
+    path: Option<&std::path::Path>,
+    thumbnail: Option<&[u8]>,
+    dims: (Option<u32>, Option<u32>),
+    max_width: f32,
+    max_height: f32,
+    sticker: bool,
+    animated: bool,
+) -> Option<f32> {
+    let radius = if sticker { 0.0 } else { 6.0 };
+    let fallback_aspect = if sticker { (1.0, 1.0) } else { (4.0, 3.0) };
+    let default_size = preview_fit(
+        dims.0.unwrap_or(0) as f32,
+        dims.1.unwrap_or(0) as f32,
+        max_width,
+        max_height,
+        fallback_aspect,
+    );
+
+    if let Some(path) = path {
+        let is_animated = sticker && (animated || super::picker::moves(ui.ctx(), path));
+        if is_animated {
+            let (rect, response) = ui.allocate_exact_size(default_size, Sense::hover());
+            if ui.is_rect_visible(rect) {
+                match crate::animation::frame(ui, path, rect, response.hovered()) {
+                    crate::animation::Frame::Ready(texture) => {
+                        let fit = super::conversation::fit_within(texture.resolution_vec2(), rect);
+                        super::conversation::paint_texture(
+                            ui,
+                            fit,
+                            texture.id(),
+                            Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)),
+                            radius,
+                        );
+                    }
+                    _ => {
+                        ui.painter().rect_filled(rect, 6.0, palette.surface);
+                        theme::paint_icon(ui, Icon::Sticker, rect, 24.0, palette.secondary);
+                    }
+                }
+            }
+            return Some(default_size.x);
+        }
+        let image = if sticker {
+            super::widgets::file_image(ui, path)
+        } else {
+            super::widgets::scaled_image(ui, path, vec2(max_width, max_height))
+        };
+        if let Ok(egui::load::TexturePoll::Ready { texture }) =
+            image.load_for_size(ui.ctx(), vec2(max_width, max_height))
+        {
+            let size = preview_fit(
+                texture.size.x,
+                texture.size.y,
+                max_width,
+                max_height,
+                fallback_aspect,
+            );
+            ui.add(image.fit_to_exact_size(size).corner_radius(radius));
+            return Some(size.x);
+        }
+    }
+
+    if let Some(bytes) = thumbnail.filter(|b| !b.is_empty()) {
+        let uri = super::conversation::thumbnail_uri(ui.ctx(), chat_id, message_id, bytes);
+        let (rect, _) = ui.allocate_exact_size(default_size, Sense::hover());
+        if ui.is_rect_visible(rect) {
+            super::conversation::paint_cover(ui, uri, rect, radius);
+        }
+        return Some(default_size.x);
+    }
+
+    None
+}
+
+/// Draws a preview video thumbnail or inline player (click to play/pause,
+/// corner button to mute/unmute). Returns the width taken or `None` when
+/// neither file nor thumbnail is available.
+#[allow(clippy::too_many_arguments)]
+fn preview_video_box(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    locale: crate::i18n::Locale,
+    chat_id: &str,
+    message_id: &str,
+    path: Option<&std::path::Path>,
+    thumbnail: Option<&[u8]>,
+    dims: (Option<u32>, Option<u32>),
+    downloading: bool,
+    can_download: bool,
+    max_width: f32,
+    max_height: f32,
+) -> Option<f32> {
+    if path.is_none() && thumbnail.is_none_or(<[u8]>::is_empty) {
+        return None;
+    }
+    let size = preview_fit(
+        dims.0.unwrap_or(0) as f32,
+        dims.1.unwrap_or(0) as f32,
+        max_width,
+        max_height,
+        (16.0, 9.0),
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let status = path.and_then(|_| app.video.status(message_id));
+    let active = status.is_some();
+    let playing = status
+        .as_ref()
+        .is_some_and(|st| st.state == crate::video::State::Playing);
+    let muted = app.video.muted();
+
+    if ui.is_rect_visible(rect) {
+        if active {
+            app.video.saw(message_id);
+        }
+        match status.as_ref().and_then(|st| st.frame.as_ref()) {
+            Some(frame) => {
+                ui.painter().rect_filled(rect, 6.0, egui::Color32::BLACK);
+                super::conversation::paint_texture(
+                    ui,
+                    super::conversation::fit_within(frame.resolution_vec2(), rect),
+                    frame.id(),
+                    Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)),
+                    6.0,
+                );
+            }
+            None => match (thumbnail.filter(|b| !b.is_empty()), path) {
+                (Some(bytes), _) => {
+                    let uri =
+                        super::conversation::thumbnail_uri(ui.ctx(), chat_id, message_id, bytes);
+                    super::conversation::paint_cover(ui, uri, rect, 6.0);
+                }
+                (None, Some(path)) => {
+                    ui.painter().rect_filled(rect, 6.0, egui::Color32::BLACK);
+                    if let crate::animation::Frame::Ready(texture) =
+                        crate::animation::frame(ui, path, rect, false)
+                    {
+                        super::conversation::paint_texture(
+                            ui,
+                            super::conversation::fit_within(texture.resolution_vec2(), rect),
+                            texture.id(),
+                            Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)),
+                            6.0,
+                        );
+                    }
+                }
+                (None, None) => {}
+            },
+        }
+        if !playing {
+            ui.painter()
+                .rect_filled(rect, 6.0, egui::Color32::from_black_alpha(48));
+            let disc = Rect::from_center_size(rect.center(), egui::Vec2::splat(36.0));
+            ui.painter()
+                .circle_filled(disc.center(), 18.0, egui::Color32::from_black_alpha(150));
+            if downloading {
+                theme::paint_spinner(ui, disc, 16.0, egui::Color32::WHITE);
+            } else {
+                theme::paint_icon(ui, Icon::Play, disc, 16.0, egui::Color32::WHITE);
+            }
+        }
+    }
+
+    let mut mute_clicked = false;
+    if active {
+        let mute_rect = Rect::from_min_size(
+            pos2(rect.right() - 28.0, rect.top() + 4.0),
+            egui::Vec2::splat(24.0),
+        );
+        let mute_response = ui
+            .interact(
+                mute_rect,
+                ui.make_persistent_id(("preview-video-mute", chat_id, message_id)),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(if muted {
+                crate::i18n::gettext(locale, "Unmute")
+            } else {
+                crate::i18n::gettext(locale, "Mute")
+            });
+        if ui.is_rect_visible(mute_rect) {
+            ui.painter().circle_filled(
+                mute_rect.center(),
+                12.0,
+                egui::Color32::from_black_alpha(150),
+            );
+            theme::paint_icon(
+                ui,
+                if muted { Icon::VolumeX } else { Icon::Volume2 },
+                mute_rect,
+                13.0,
+                egui::Color32::WHITE,
+            );
+        }
+        if mute_response.clicked() {
+            mute_clicked = true;
+            app.actions.push(Action::ToggleVideoSound);
+        }
+    }
+
+    if !mute_clicked
+        && response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+    {
+        if let Some(path) = path {
+            app.actions.push(Action::PlayPreviewVideo {
+                chat: chat_id.to_owned(),
+                message: message_id.to_owned(),
+                path: path.to_path_buf(),
+            });
+        } else if can_download {
+            app.actions.push(Action::Download {
+                manual: true,
+                card: None,
+                chat: chat_id.to_owned(),
+                message: message_id.to_owned(),
+            });
+            app.actions.push(Action::PlayPreviewVideoWhenDownloaded {
+                chat: chat_id.to_owned(),
+                message: message_id.to_owned(),
+            });
+        }
+    }
+
+    Some(size.x)
 }
 
 /// Whether two consecutive preview rows belong to the same sender run on the
@@ -1234,13 +1585,15 @@ fn preview_unread_line(ui: &mut egui::Ui, palette: &theme::Palette, label: &str)
 }
 
 /// A read-only peek at a chat's latest messages, as a long press does on
-/// the iPhone. It only reads what the window already holds: it never opens
-/// the chat, so nothing is marked read and no receipt is sent.
+/// the iPhone. It never opens the chat, so nothing is marked read and no
+/// read or played receipt is sent.
 fn chat_preview(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
     use super::widgets;
+    use crate::model::{Content, MediaState};
 
     let palette = app.palette;
     let locale = app.locale;
+    let auto_download = app.account().settings.auto_download;
     let chat = app.chat(chat_id);
     let group = chat.is_some_and(|c| c.is_group());
     let unread_count = chat.map_or(0, |c| c.unread);
@@ -1283,22 +1636,74 @@ fn chat_preview(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
             let start = c.messages.len().saturating_sub(CHAT_PREVIEW_MESSAGES);
             c.messages[start..]
                 .iter()
-                .map(|message| PreviewRow {
-                    id: message.id.clone(),
-                    from_me: message.from_me,
-                    sender_id: message.sender.clone(),
-                    sender: (group && !message.from_me).then(|| {
-                        app.display_name_or(&message.sender, message.sender_name.as_deref())
-                    }),
-                    text: message.content.full_summary_in(locale),
-                    time: crate::util::clock(message.timestamp),
-                    timestamp: message.timestamp,
+                .map(|message| {
+                    let media = match &message.content {
+                        Content::Image { caption, media, .. } => Some(PreviewMedia::Photo {
+                            path: media.path.clone(),
+                            thumbnail: message.thumbnail.clone(),
+                            width: media.width,
+                            height: media.height,
+                            caption: caption.clone().filter(|s| !s.trim().is_empty()),
+                            idle: media.path.is_none() && matches!(media.state, MediaState::Idle),
+                        }),
+                        Content::Sticker {
+                            media, animated, ..
+                        } => Some(PreviewMedia::Sticker {
+                            path: media.path.clone(),
+                            thumbnail: message.thumbnail.clone(),
+                            width: media.width,
+                            height: media.height,
+                            animated: *animated,
+                            idle: media.path.is_none() && matches!(media.state, MediaState::Idle),
+                        }),
+                        Content::Video { caption, media, .. } => Some(PreviewMedia::Video {
+                            path: media.path.clone(),
+                            thumbnail: message.thumbnail.clone(),
+                            width: media.width,
+                            height: media.height,
+                            caption: caption.clone().filter(|s| !s.trim().is_empty()),
+                            downloading: matches!(media.state, MediaState::Downloading),
+                            can_download: media.path.is_none()
+                                && matches!(media.state, MediaState::Idle | MediaState::Failed(_)),
+                        }),
+                        _ => None,
+                    };
+                    PreviewRow {
+                        id: message.id.clone(),
+                        from_me: message.from_me,
+                        sender_id: message.sender.clone(),
+                        sender: (group && !message.from_me).then(|| {
+                            app.display_name_or(&message.sender, message.sender_name.as_deref())
+                        }),
+                        text: message.content.full_summary_in(locale),
+                        media,
+                        time: crate::util::clock(message.timestamp),
+                        timestamp: message.timestamp,
+                    }
                 })
                 .collect()
         })
         .unwrap_or_default();
     let unread_before =
         conversation.and_then(|c| preview_unread_before(&c.messages, &rows, unread_count));
+
+    if auto_download {
+        for row in &rows {
+            let should_fetch = matches!(
+                row.media,
+                Some(PreviewMedia::Photo { idle: true, .. })
+                    | Some(PreviewMedia::Sticker { idle: true, .. })
+            );
+            if should_fetch {
+                app.actions.push(Action::Download {
+                    manual: false,
+                    card: None,
+                    chat: chat_id.to_owned(),
+                    message: row.id.clone(),
+                });
+            }
+        }
+    }
 
     let max_height = (ui.ctx().content_rect().height() - 240.0).clamp(140.0, 380.0);
     Frame::new()
@@ -1382,91 +1787,149 @@ fn chat_preview(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
                                 .corner_radius(CornerRadius::same(theme::RADIUS))
                                 .inner_margin(Margin::symmetric(9, 5))
                                 .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.y = 2.0;
-                                    let sender_line = show_sender
-                                        .then(|| {
-                                            row.sender.as_deref().map(|sender| {
-                                                widgets::line(
-                                                    ui,
-                                                    sender,
-                                                    theme::semibold(12.0),
-                                                    palette.accent,
-                                                    inner_max,
-                                                    1,
-                                                )
-                                            })
-                                        })
-                                        .flatten();
-                                    let text_line = widgets::line(
-                                        ui,
-                                        &row.text,
-                                        theme::regular(13.5),
-                                        palette.text,
-                                        inner_max,
-                                        8,
-                                    );
-                                    let time_galley = ui.painter().layout_no_wrap(
-                                        row.time.clone(),
-                                        theme::regular(11.0),
-                                        palette.secondary,
-                                    );
-                                    let time_gap = 8.0;
-                                    let last_row_width = text_line
-                                        .galley
-                                        .rows
-                                        .last()
-                                        .map_or(0.0, |r| r.rect().width());
-                                    let inline_time =
-                                        last_row_width + time_gap + time_galley.size().x
-                                            <= inner_max;
-
-                                    if let Some(sender) = &sender_line {
-                                        sender.show(ui, palette.accent);
-                                    }
-                                    if inline_time {
-                                        let width = text_line
-                                            .size()
-                                            .x
-                                            .max(last_row_width + time_gap + time_galley.size().x)
-                                            .max(sender_line.as_ref().map_or(0.0, |s| s.size().x));
-                                        let height = text_line.size().y.max(time_galley.size().y);
-                                        let (rect, _) = ui.allocate_exact_size(
-                                            vec2(width, height),
-                                            Sense::hover(),
+                                    ui.spacing_mut().item_spacing.y = 3.0;
+                                    let sender_width = if show_sender
+                                        && let Some(sender) = row.sender.as_deref()
+                                    {
+                                        let line = widgets::line(
+                                            ui,
+                                            sender,
+                                            theme::semibold(12.0),
+                                            palette.accent,
+                                            inner_max,
+                                            1,
                                         );
-                                        if ui.is_rect_visible(rect) {
-                                            text_line.paint(ui, rect.min, palette.text);
-                                            ui.painter().galley(
-                                                pos2(
-                                                    rect.right() - time_galley.size().x,
-                                                    rect.bottom() - time_galley.size().y,
-                                                ),
-                                                time_galley,
-                                                palette.secondary,
-                                            );
-                                        }
+                                        let w = line.size().x;
+                                        line.show(ui, palette.accent);
+                                        w
                                     } else {
-                                        let width =
-                                            text_line.size().x.max(time_galley.size().x).max(
-                                                sender_line.as_ref().map_or(0.0, |s| s.size().x),
-                                            );
-                                        let height =
-                                            text_line.size().y + 2.0 + time_galley.size().y;
-                                        let (rect, _) = ui.allocate_exact_size(
-                                            vec2(width, height),
-                                            Sense::hover(),
-                                        );
-                                        if ui.is_rect_visible(rect) {
-                                            text_line.paint(ui, rect.min, palette.text);
-                                            ui.painter().galley(
-                                                pos2(
-                                                    rect.right() - time_galley.size().x,
-                                                    rect.bottom() - time_galley.size().y,
-                                                ),
-                                                time_galley,
-                                                palette.secondary,
-                                            );
+                                        0.0
+                                    };
+
+                                    let mut drew_media = false;
+                                    match &row.media {
+                                        Some(PreviewMedia::Photo {
+                                            path,
+                                            thumbnail,
+                                            width,
+                                            height,
+                                            caption,
+                                            ..
+                                        }) => {
+                                            if let Some(media_w) = preview_image_box(
+                                                ui,
+                                                &palette,
+                                                chat_id,
+                                                &row.id,
+                                                path.as_deref(),
+                                                thumbnail.as_deref(),
+                                                (*width, *height),
+                                                inner_max.min(200.0),
+                                                150.0,
+                                                false,
+                                                false,
+                                            ) {
+                                                drew_media = true;
+                                                let min_w = sender_width.max(media_w);
+                                                if let Some(caption) = caption {
+                                                    preview_text_with_time(
+                                                        ui,
+                                                        &palette,
+                                                        caption,
+                                                        &row.time,
+                                                        inner_max.min(media_w.max(140.0)),
+                                                        min_w,
+                                                    );
+                                                } else {
+                                                    preview_time_footer(
+                                                        ui, &palette, &row.time, min_w,
+                                                    );
+                                                }
+                                            }
                                         }
+                                        Some(PreviewMedia::Sticker {
+                                            path,
+                                            thumbnail,
+                                            width,
+                                            height,
+                                            animated,
+                                            ..
+                                        }) => {
+                                            if let Some(media_w) = preview_image_box(
+                                                ui,
+                                                &palette,
+                                                chat_id,
+                                                &row.id,
+                                                path.as_deref(),
+                                                thumbnail.as_deref(),
+                                                (*width, *height),
+                                                96.0,
+                                                96.0,
+                                                true,
+                                                *animated,
+                                            ) {
+                                                drew_media = true;
+                                                preview_time_footer(
+                                                    ui,
+                                                    &palette,
+                                                    &row.time,
+                                                    sender_width.max(media_w),
+                                                );
+                                            }
+                                        }
+                                        Some(PreviewMedia::Video {
+                                            path,
+                                            thumbnail,
+                                            width,
+                                            height,
+                                            caption,
+                                            downloading,
+                                            can_download,
+                                        }) => {
+                                            if let Some(media_w) = preview_video_box(
+                                                app,
+                                                ui,
+                                                locale,
+                                                chat_id,
+                                                &row.id,
+                                                path.as_deref(),
+                                                thumbnail.as_deref(),
+                                                (*width, *height),
+                                                *downloading,
+                                                *can_download,
+                                                inner_max.min(210.0),
+                                                150.0,
+                                            ) {
+                                                drew_media = true;
+                                                let min_w = sender_width.max(media_w);
+                                                if let Some(caption) = caption {
+                                                    preview_text_with_time(
+                                                        ui,
+                                                        &palette,
+                                                        caption,
+                                                        &row.time,
+                                                        inner_max.min(media_w.max(140.0)),
+                                                        min_w,
+                                                    );
+                                                } else {
+                                                    preview_time_footer(
+                                                        ui, &palette, &row.time, min_w,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        None => {}
+                                    }
+
+                                    if !drew_media {
+                                        preview_text_with_time(
+                                            ui,
+                                            &palette,
+                                            &row.text,
+                                            &row.time,
+                                            inner_max,
+                                            sender_width,
+                                        );
                                     }
                                 });
                         });

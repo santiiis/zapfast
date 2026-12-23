@@ -10995,7 +10995,7 @@ fn location_card(
 /// it and cut to the middle, never stretched to another shape. A video's
 /// poster can have another shape than the video it stands for (#1191).
 /// Until the picture has loaded and its shape is known, nothing is painted.
-fn paint_cover(ui: &egui::Ui, uri: String, rect: Rect, radius: f32) {
+pub(crate) fn paint_cover(ui: &egui::Ui, uri: String, rect: Rect, radius: f32) {
     let image = egui::Image::new(uri);
     let Ok(egui::load::TexturePoll::Ready { texture }) = image.load_for_size(ui.ctx(), rect.size())
     else {
@@ -12224,7 +12224,13 @@ fn video_note(
 
 /// Paints a texture into `rect` with rounded corners; a radius of half the
 /// side makes a circle.
-fn paint_texture(ui: &egui::Ui, rect: Rect, texture: egui::TextureId, uv: Rect, radius: f32) {
+pub(crate) fn paint_texture(
+    ui: &egui::Ui,
+    rect: Rect,
+    texture: egui::TextureId,
+    uv: Rect,
+    radius: f32,
+) {
     ui.painter().add(
         egui::epaint::RectShape::filled(
             rect,
@@ -12236,7 +12242,7 @@ fn paint_texture(ui: &egui::Ui, rect: Rect, texture: egui::TextureId, uv: Rect, 
 }
 
 /// The largest rect with the proportions of `size` centred in `rect`.
-fn fit_within(size: Vec2, rect: Rect) -> Rect {
+pub(crate) fn fit_within(size: Vec2, rect: Rect) -> Rect {
     if size.x <= 0.0 || size.y <= 0.0 {
         return rect;
     }

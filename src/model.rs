@@ -3199,6 +3199,18 @@ pub enum Action {
         message: String,
         path: PathBuf,
     },
+    /// Plays or pauses a downloaded video inside the chat preview modal without
+    /// opening the chat or sending a played receipt.
+    PlayPreviewVideo {
+        chat: ChatId,
+        message: String,
+        path: PathBuf,
+    },
+    /// Plays a video in the chat preview once its download finishes.
+    PlayPreviewVideoWhenDownloaded {
+        chat: ChatId,
+        message: String,
+    },
     /// Plays a video in the open chat once its download finishes.
     PlayVideoWhenDownloaded(String),
     /// Jumps to a fraction from 0 to 1 of the playing video.

@@ -727,6 +727,10 @@ pub struct App {
     pub(crate) video_status: Option<String>,
     /// Video to play once its download finishes.
     video_wanted: Option<(ChatId, String)>,
+    /// Video playing inside the chat preview modal; closing it stops playback.
+    video_preview: Option<(ChatId, String)>,
+    /// Preview video waiting for its manual download to finish.
+    preview_video_wanted: Option<(ChatId, String)>,
     /// The replied message the keys asked to go to while it was not loaded:
     /// the list moves to it once history brings it, and stays put until then.
     pending_follow: Option<PendingFollow>,
@@ -1789,6 +1793,8 @@ impl App {
             video_chat: None,
             video_status: None,
             video_wanted: None,
+            video_preview: None,
+            preview_video_wanted: None,
             pending_follow: None,
             voice_chat: None,
             voice_clip_chat: None,
@@ -2192,6 +2198,8 @@ impl App {
         self.video_chat = None;
         self.video_status = None;
         self.video_wanted = None;
+        self.video_preview = None;
+        self.preview_video_wanted = None;
         self.motion_playing = None;
         self.voice_chat = None;
         self.voice_clip_chat = None;
@@ -6787,6 +6795,10 @@ impl App {
             .video_wanted
             .as_ref()
             .is_some_and(|(wanted_chat, wanted)| wanted_chat == chat && wanted == id);
+        let want_preview_video = self
+            .preview_video_wanted
+            .as_ref()
+            .is_some_and(|(wanted_chat, wanted)| wanted_chat == chat && wanted == id);
         let want_voice = self
             .voice_wanted
             .as_ref()
@@ -6794,6 +6806,7 @@ impl App {
         let open = self.open_chat.as_deref() == Some(chat);
         // Playback waits belong to the account on screen.
         let want_video = want_video && !self.events_hidden;
+        let want_preview_video = want_preview_video && !self.events_hidden;
         let want_voice = want_voice && !self.events_hidden;
         let applied = {
             let Some(message) = self
@@ -6827,6 +6840,15 @@ impl App {
                         message: id.to_owned(),
                         path,
                     });
+                } else if want_preview_video {
+                    self.preview_video_wanted = None;
+                    if matches!(&self.dialog, Some(Dialog::ChatPreview(c)) if c == chat) {
+                        self.actions.push(Action::PlayPreviewVideo {
+                            chat: chat.to_owned(),
+                            message: id.to_owned(),
+                            path,
+                        });
+                    }
                 } else if want_voice {
                     self.voice_wanted = None;
                     if open {
@@ -6838,6 +6860,9 @@ impl App {
                 }
             }
             Err(()) => {
+                if want_preview_video {
+                    self.preview_video_wanted = None;
+                }
                 if want_voice {
                     self.voice_wanted = None;
                 }
@@ -9635,6 +9660,14 @@ impl App {
             }
             Action::PlayVoice { message, path } => self.play_voice(message, path),
             Action::PlayVideo { message, path } => self.play_video(message, path),
+            Action::PlayPreviewVideo {
+                chat,
+                message,
+                path,
+            } => self.play_preview_video(chat, message, path),
+            Action::PlayPreviewVideoWhenDownloaded { chat, message } => {
+                self.preview_video_wanted = Some((chat, message));
+            }
             Action::PlayVideoWhenDownloaded(message) => {
                 self.voice_chat = None;
                 self.voice_wanted = None;
@@ -10229,6 +10262,9 @@ impl App {
                 self.dialog = Some(dialog);
             }
             Action::CloseDialog => {
+                if matches!(self.dialog, Some(Dialog::ChatPreview(_))) {
+                    self.stop_preview_video();
+                }
                 if matches!(self.dialog, Some(Dialog::ExportChat { .. }))
                     && self.chat_export.is_some()
                 {
@@ -12076,7 +12112,18 @@ impl App {
         }
         let status_video =
             self.video_status.is_some() && self.video.message() == self.video_status.as_deref();
-        if self.video.message().is_some() && !status_video && self.video_chat != self.open_chat {
+        let preview_video = self.video_preview.as_ref().is_some_and(|(chat, id)| {
+            self.dialog.as_ref() == Some(&Dialog::ChatPreview(chat.clone()))
+                && self.video.message() == Some(id.as_str())
+        });
+        if self.video_preview.is_some() && !preview_video {
+            self.stop_preview_video();
+        }
+        if self.video.message().is_some()
+            && !status_video
+            && !preview_video
+            && self.video_chat != self.open_chat
+        {
             self.video.stop();
         }
         // The viewer shows the open chat's media, and leaves with it. A
@@ -12095,12 +12142,43 @@ impl App {
         self.video
             .set_expanded(self.image_preview.is_some() || status_video);
         if let Some(crate::video::Notice::Unsupported(path)) = self.video.poll(ctx) {
+            if self.video_preview.take().is_some() {
+                // Inside the chat preview, an unsupported clip falls back to
+                // its thumbnail without launching an external player.
+                return;
+            }
             self.toast(crate::i18n::gettext(
                 self.locale,
                 "This video opens in your system player",
             ));
             self.actions.push(Action::OpenFile(path));
         }
+    }
+
+    fn stop_preview_video(&mut self) {
+        if let Some((_, id)) = self.video_preview.take()
+            && self.video.message() == Some(id.as_str())
+        {
+            self.video.stop();
+        }
+        self.preview_video_wanted = None;
+    }
+
+    /// Plays or pauses a video inside the chat preview modal without opening
+    /// the chat or sending a played receipt.
+    fn play_preview_video(&mut self, chat: ChatId, message: String, path: PathBuf) {
+        if self.dialog.as_ref() != Some(&Dialog::ChatPreview(chat.clone())) {
+            return;
+        }
+        self.player.stop();
+        self.voice_chat = None;
+        self.voice_wanted = None;
+        self.cancel_sticker_sound();
+        self.video.set_expanded(false);
+        self.video.toggle(&message, &path);
+        self.video_preview = Some((chat, message));
+        self.video_chat = None;
+        self.video_status = None;
     }
 
     /// Plays or pauses a video in its message. A video message, the round
@@ -19199,6 +19277,116 @@ mod tests {
             &ctx,
         );
         assert!(app.dialog.is_none());
+    }
+
+    /// Preview media respects auto_download for photos and stickers, never
+    /// auto-downloads videos or view-once, and playing a preview video sends
+    /// no played receipt and stops when closing the preview.
+    #[test]
+    fn chat_preview_media_respects_auto_download_and_video_stops_on_close() {
+        for auto_download in [false, true] {
+            let mut app = app();
+            app.account_mut().settings.auto_download = auto_download;
+            let (backend, mut commands) = Backend::recording();
+            app.backend = backend;
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let chat = "1@s.whatsapp.net";
+            app.chats.push(Chat::new(chat.into(), "Ada".into()));
+            app.apply(Action::ShowDialog(Dialog::ChatPreview(chat.into())), &ctx);
+
+            let empty_media = || crate::model::Media {
+                mime: String::new(),
+                size: 0,
+                width: None,
+                height: None,
+                album: None,
+                path: None,
+                state: crate::model::MediaState::Idle,
+            };
+            let mut photo = message(chat, "p1", 10);
+            photo.content = Content::Image {
+                caption: Some("hi".into()),
+                media: empty_media(),
+                motion: None,
+            };
+            let mut sticker = message(chat, "s1", 11);
+            sticker.content = Content::Sticker {
+                media: empty_media(),
+                animated: false,
+                audio: None,
+            };
+            let mut video = message(chat, "v1", 12);
+            video.content = Content::Video {
+                caption: None,
+                media: empty_media(),
+                seconds: Some(5),
+                gif: false,
+                note: true,
+            };
+            let mut once = message(chat, "o1", 13);
+            once.content = Content::PhoneOnly {
+                view_once: true,
+                live_location: false,
+                once: None,
+            };
+            let conversation = app.conversations.entry(chat.into()).or_default();
+            conversation.merge(vec![photo, sticker, video, once], false);
+            conversation.complete = true;
+
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| crate::ui::dialogs::show(&mut app, ui.ctx()),
+            );
+            output.textures_delta.clear();
+            app.apply_actions(&ctx);
+
+            let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+            let downloaded: Vec<&str> = sent
+                .iter()
+                .filter_map(|cmd| match cmd {
+                    Command::Download { message, .. } => Some(message.as_str()),
+                    _ => None,
+                })
+                .collect();
+            if auto_download {
+                assert!(downloaded.contains(&"p1"), "photo downloads when enabled");
+                assert!(downloaded.contains(&"s1"), "sticker downloads when enabled");
+            } else {
+                assert!(downloaded.is_empty(), "nothing downloads when disabled");
+            }
+            assert!(!downloaded.contains(&"v1"), "video never auto-downloads");
+            assert!(!downloaded.contains(&"o1"), "view-once never downloads");
+
+            // Clicking a downloaded video note in preview plays it without a
+            // played receipt and stops when closing the dialog.
+            app.apply(
+                Action::PlayPreviewVideo {
+                    chat: chat.into(),
+                    message: "v1".into(),
+                    path: PathBuf::from("/nonexistent.mp4"),
+                },
+                &ctx,
+            );
+            assert_eq!(app.video_preview, Some((chat.into(), "v1".into())));
+            app.apply(Action::CloseDialog, &ctx);
+            assert!(app.video_preview.is_none());
+            assert!(app.video.message().is_none());
+            let after: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+            assert!(
+                !after.iter().any(|cmd| matches!(
+                    cmd,
+                    Command::MarkRead { .. } | Command::MarkPlayed { .. }
+                )),
+                "preview video never marks read or played: {after:?}"
+            );
+        }
     }
 
     /// A chat whose album holds `count` pictures.
