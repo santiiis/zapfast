@@ -6,7 +6,7 @@
 
 - **Descargas / Downloads (Windows x64):** [Último Release (`ZapFast-Santi.msi` y `ZapFast-Santi-win-x64.zip`)](https://github.com/santiiis/zapfast/releases/latest)
 - **Funciones añadidas / Added features:**
-  - **Vista previa de chats / Chat preview:** clic derecho → *Vista previa* (*Preview*) para ver los últimos 20 mensajes con burbujas compactas, avatar, fechas, línea de no leídos, miniaturas de fotos/stickers y video inline con pausa, silencio y barra de progreso — sin marcar como leído ni enviar confirmaciones.
+  - **Vista previa de chats / Chat preview:** clic derecho → *Vista previa* (*Preview*) para ver los últimos 20 mensajes con burbujas compactas, avatar, fechas, línea de no leídos, miniaturas de fotos/stickers, video inline (pausa, silencio y barra de progreso) y reproducción de audios/mensajes de voz con barra de progreso y tiempo restante — sin marcar como leído ni reproducido.
   - **Vista previa y "Ver una vez" en videos `.mp4` / MP4 video preview & View Once:** al adjuntar o arrastrar un `.mp4`, se muestra vista previa con duración, reproducción/pausa, silencio y barra para adelantar/retroceder antes de enviar, además del botón circular `1` (*Ver una vez*) para fotos y videos.
   - **Ocultar en capturas / Hide in screen captures (`Ctrl+Shift+H`):** interruptor en *Ajustes → Privacidad* e indicador lateral; oculta la ventana en capturas, grabaciones y pantallas compartidas, y oculta nombres/mensajes en notificaciones mientras está activo.
   - **Temas por horario / Scheduled themes:** interruptor en *Ajustes → Apariencia* para cambiar de tema automáticamente a las 06:00 (mañana), 13:00 (tarde) y 19:00 (noche).
