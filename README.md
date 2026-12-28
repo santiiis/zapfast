@@ -4,7 +4,8 @@
 >
 > **English:** Unofficial custom fork of [crmne/zapfast](https://github.com/crmne/zapfast) ([MIT](LICENSE) license, full credit to the original author Carmine Paolino). Windows binaries are unsigned and upstream auto-updates are disabled so official releases do not overwrite this edition.
 
-- **Descargas / Downloads (Windows x64):** [Último Release (`ZapFast-Santi.msi` y `ZapFast-Santi-win-x64.zip`)](https://github.com/santiiis/zapfast/releases/latest)
+- **Base oficial / Upstream base:** ZapFast `v0.23.0` (dibujo/pixelado sobre fotos, edición de pie de foto, pausar y escuchar grabaciones de voz antes de enviar, tarjetas de contacto, videos compatibles en teléfonos, tema por cuenta, soporte RTL, y más).
+- **Descargas / Downloads (Windows x64):** [Último Release (`zapfast.exe`, `ZapFast-Santi.msi` y `ZapFast-Santi-win-x64.zip`)](https://github.com/santiiis/zapfast/releases/latest)
 - **Funciones añadidas / Added features:**
   - **Vista previa de chats / Chat preview:** clic derecho → *Vista previa* (*Preview*) para ver los últimos 20 mensajes con burbujas compactas, avatar, fechas, línea de no leídos, miniaturas de fotos/stickers, video inline (pausa, silencio y barra de progreso) y reproducción de audios/mensajes de voz con barra de progreso y tiempo restante — sin marcar como leído ni reproducido.
   - **Vista previa y "Ver una vez" en videos `.mp4` / MP4 video preview & View Once:** al adjuntar o arrastrar un `.mp4`, se muestra vista previa con duración, reproducción/pausa, silencio y barra para adelantar/retroceder antes de enviar, además del botón circular `1` (*Ver una vez*) para fotos y videos.
@@ -46,8 +47,9 @@ idle RAM, against 1.13 GB for WhatsApp Web.
 [See the measurements](https://zapfast.rocks/benchmarks/).
 
 The interface is available in English, Chinese (Simplified and Traditional),
-Dutch, French, German, Indonesian, Italian, Javanese, Polish, Portuguese
-(Brazil and Portugal), Russian, Spanish, Sundanese, and Turkish.
+Arabic, Czech, Dutch, French, German, Hebrew, Indonesian, Italian, Javanese,
+Polish, Portuguese (Brazil and Portugal), Russian, Spanish, Sundanese, Turkish,
+and Ukrainian.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png">

@@ -15,6 +15,20 @@ use fastframe_update::{MacConfig, ReqwestTransport, UpdateConfig};
 /// official releases never overwrite custom features.
 pub const ENABLED: bool = false;
 
+/// How the last check for a newer release went. A release it found is
+/// `App::update`, which outlives later checks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum CheckState {
+    /// No check has finished since ZapFast started.
+    #[default]
+    Unchecked,
+    Checking,
+    /// GitHub answered.
+    Checked,
+    /// GitHub could not be asked, and why.
+    Failed(String),
+}
+
 /// ZapFast's releases and the names its installations have had.
 pub const CONFIG: UpdateConfig = UpdateConfig {
     // Cask and bundle names from before the rename. This also accepts
@@ -42,7 +56,7 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
 pub fn updater() -> anyhow::Result<Updater> {
     crate::proxy::https_ready();
     let mut builder = reqwest::blocking::Client::builder();
-    if let Some(proxy) = crate::proxy::reqwest_proxy() {
+    if let Some(proxy) = crate::proxy::reqwest_proxy().map_err(anyhow::Error::msg)? {
         builder = builder.proxy(proxy);
     }
     Ok(Updater::new(CONFIG, ReqwestTransport::new(builder)?))

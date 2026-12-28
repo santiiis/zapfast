@@ -9,6 +9,7 @@
 use egui::{Frame, Margin, Rect, Sense, Vec2, vec2};
 
 use crate::app::App;
+use crate::bidi::ResponseExt as _;
 use crate::i18n::gettext;
 use crate::model::{Action, Page};
 use crate::theme::{self, Icon, Palette};
@@ -224,7 +225,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     let title_bar = !hidden && buttons_row(ui.ctx(), hidden, strip) > 0.0;
     // Its own panel id: sharing the list's would hand that resizable panel
     // this narrow width, and it would save it as the list's width.
-    let panel = egui::Panel::left("chat-rail")
+    let panel = super::start_panel(app.locale, "chat-rail")
         .resizable(false)
         .exact_size(WIDTH)
         .show_separator_line(false)
@@ -356,7 +357,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     // No line between the rail and the list, whose shades tell them apart;
     // beside the conversation the rail ends as the list does.
     if hidden {
-        widgets::paint_edge_beside(ui, &palette, rect);
+        widgets::paint_edge_beside(ui, &palette, rect, app.locale.rtl());
     }
 }
 
@@ -385,7 +386,7 @@ fn capture_shield_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette, he
             .rect_filled(plate, egui::CornerRadius::same(theme::RADIUS), fill);
         theme::paint_icon(ui, Icon::EyeOff, plate, 17.0, palette.accent);
     }
-    if response.on_hover_text(&label).clicked() {
+    if response.bidi_hover_text(&label).clicked() {
         app.actions.push(Action::ToggleHideInCaptures);
     }
 }
@@ -568,10 +569,32 @@ fn destination_button(
                 .data_mut(|data| data.insert_temp(badge_rect_id(destination), drawn));
         }
     }
-    let response = response.on_hover_text(label).tab_stop(stop);
+    let response = response.bidi_hover_text(label).tab_stop(stop);
+    if destination == Destination::Chats {
+        let menu = fastframe_ui::Menu::new().id(chats_menu_id());
+        menu.show_context(&response, |menu| chats_menu(app, menu));
+    }
     if response.clicked() {
         let actions = destination.actions(app);
         app.actions.extend(actions);
+    }
+}
+
+pub fn chats_menu_id() -> egui::Id {
+    egui::Id::unique("rail-chats-menu")
+}
+
+/// The Chats button's own menu, on a right-click or Shift+F10. Marking every
+/// chat read cannot be undone, so it takes a second, named step.
+fn chats_menu(app: &mut App, menu: &mut fastframe_ui::MenuUi<'_>) {
+    let available = app.chats_to_mark_read().next().is_some();
+    if super::menu::item_enabled(
+        menu,
+        Some(Icon::CheckCheck),
+        &gettext(app.locale, "Mark all as read"),
+        available,
+    ) {
+        app.actions.push(Action::MarkAllRead);
     }
 }
 
